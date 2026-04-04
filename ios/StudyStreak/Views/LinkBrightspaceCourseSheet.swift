@@ -119,7 +119,7 @@ struct LinkBrightspaceCourseSheet: View {
             }
 
             Button {
-                brightspaceViewModel.signIn()
+                brightspaceViewModel.startWebLogin()
             } label: {
                 HStack(spacing: 8) {
                     if brightspaceViewModel.isSigningIn {

@@ -24,6 +24,8 @@ class BrightspaceViewModel {
     var institutionURL: String = ""
     var clientId: String = ""
     var showSetupSheet: Bool = false
+    var showWebLogin: Bool = false
+    var showAdvancedSetup: Bool = false
     var selectedTab: BrightspaceTab = .dashboard
     var courseSearchText: String = ""
     var selectedCourseDetail: BSMyEnrollment?
@@ -62,8 +64,18 @@ class BrightspaceViewModel {
         clientId = service.savedClientId ?? ""
     }
 
+    var hasInstitutionURL: Bool {
+        !institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var isConfigured: Bool {
         !institutionURL.isEmpty && !clientId.isEmpty
+    }
+
+    func saveInstitutionURL() {
+        let cleaned = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        service.saveInstitutionURL(cleaned)
+        institutionURL = cleaned
     }
 
     func saveConfiguration() {
@@ -73,43 +85,40 @@ class BrightspaceViewModel {
         institutionURL = cleaned
     }
 
-    var activeCourses: [BSMyEnrollment] {
-        enrollments.filter { $0.access?.isActive == true || $0.access?.canAccess == true }
+    // MARK: - Web Login (Cookie-Based)
+
+    func startWebLogin() {
+        guard hasInstitutionURL else {
+            signInError = "Please enter your institution's Brightspace URL."
+            return
+        }
+        saveInstitutionURL()
+        signInError = nil
+        showWebLogin = true
     }
 
-    var filteredCourses: [BSMyEnrollment] {
-        let courses = activeCourses
-        guard !courseSearchText.isEmpty else { return courses }
-        return courses.filter {
-            $0.orgUnit.name.localizedStandardContains(courseSearchText) ||
-            ($0.orgUnit.code ?? "").localizedStandardContains(courseSearchText)
+    func handleWebLoginSuccess(cookies: [HTTPCookie]) {
+        service.saveCookieLogin(cookies: cookies)
+        isSignedIn = true
+        showWebLogin = false
+        signInError = nil
+        Task {
+            await loadInitialData()
         }
     }
 
-    var overallGPA: Double? {
-        let courseAverages = activeCourses.compactMap { courseGradeAverage(for: $0.orgUnit.id) }
-        guard !courseAverages.isEmpty else { return nil }
-        return courseAverages.reduce(0, +) / Double(courseAverages.count)
+    func handleWebLoginDismiss() {
+        showWebLogin = false
     }
 
-    var totalUpcomingCount: Int {
-        upcomingAssignments().count
-    }
+    // MARK: - OAuth2 Login
 
-    var totalOverdueCount: Int {
-        overdueAssignments().count
-    }
-
-    var totalNewsCount: Int {
-        newsItems.values.reduce(0) { $0 + $1.count }
-    }
-
-    func signIn() {
+    func signInWithOAuth() {
         signInError = nil
 
         guard isConfigured else {
             signInError = "Please configure your institution URL and Client ID first."
-            showSetupSheet = true
+            showAdvancedSetup = true
             return
         }
 
@@ -190,6 +199,8 @@ class BrightspaceViewModel {
         courseSearchText = ""
         selectedCourseDetail = nil
     }
+
+    // MARK: - Data Loading
 
     func loadInitialData() async {
         isSyncing = true
@@ -275,6 +286,39 @@ class BrightspaceViewModel {
         } catch {
             newsItems[orgUnitId] = []
         }
+    }
+
+    // MARK: - Computed Properties
+
+    var activeCourses: [BSMyEnrollment] {
+        enrollments.filter { $0.access?.isActive == true || $0.access?.canAccess == true }
+    }
+
+    var filteredCourses: [BSMyEnrollment] {
+        let courses = activeCourses
+        guard !courseSearchText.isEmpty else { return courses }
+        return courses.filter {
+            $0.orgUnit.name.localizedStandardContains(courseSearchText) ||
+            ($0.orgUnit.code ?? "").localizedStandardContains(courseSearchText)
+        }
+    }
+
+    var overallGPA: Double? {
+        let courseAverages = activeCourses.compactMap { courseGradeAverage(for: $0.orgUnit.id) }
+        guard !courseAverages.isEmpty else { return nil }
+        return courseAverages.reduce(0, +) / Double(courseAverages.count)
+    }
+
+    var totalUpcomingCount: Int {
+        upcomingAssignments().count
+    }
+
+    var totalOverdueCount: Int {
+        overdueAssignments().count
+    }
+
+    var totalNewsCount: Int {
+        newsItems.values.reduce(0) { $0 + $1.count }
     }
 
     func gradesForCourse(_ orgUnitId: Int) -> [BSGradeValue] {

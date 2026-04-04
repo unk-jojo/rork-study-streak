@@ -1,5 +1,11 @@
 import Foundation
 import AuthenticationServices
+import WebKit
+
+nonisolated enum BSAuthMode: String, Sendable {
+    case cookieSession
+    case oauth2
+}
 
 class BrightspaceService: NSObject {
     static let shared = BrightspaceService()
@@ -13,6 +19,8 @@ class BrightspaceService: NSObject {
     private let institutionURLKey = "bs_institution_url"
     private let clientIdKey = "bs_client_id"
     private let userProfileKey = "bs_user_profile"
+    private let authModeKey = "bs_auth_mode"
+    private let cookieDataKey = "bs_cookie_data"
 
     private let authEndpoint = "https://auth.brightspace.com/oauth2/auth"
     private let tokenEndpoint = "https://auth.brightspace.com/core/connect/token"
@@ -31,6 +39,14 @@ class BrightspaceService: NSObject {
     private var cachedToken: String?
     private var tokenExpiry: Date?
     private var isRefreshing = false
+    private lazy var cookieSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpCookieAcceptPolicy = .always
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpShouldSetCookies = true
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config)
+    }()
 
     override init() {
         super.init()
@@ -39,11 +55,22 @@ class BrightspaceService: NSObject {
         if expiryTimestamp > 0 {
             tokenExpiry = Date(timeIntervalSince1970: expiryTimestamp)
         }
+        restoreSavedCookies()
+    }
+
+    var currentAuthMode: BSAuthMode {
+        guard let mode = database.getString(forKey: authModeKey) else { return .cookieSession }
+        return BSAuthMode(rawValue: mode) ?? .cookieSession
     }
 
     var isSignedIn: Bool {
-        let token = keychain.loadString(for: accessTokenKey)
-        return token != nil && !token!.isEmpty
+        switch currentAuthMode {
+        case .oauth2:
+            let token = keychain.loadString(for: accessTokenKey)
+            return token != nil && !token!.isEmpty
+        case .cookieSession:
+            return database.getBool(forKey: "bs_cookie_logged_in")
+        }
     }
 
     var savedInstitutionURL: String? {
@@ -66,6 +93,10 @@ class BrightspaceService: NSObject {
         try? keychain.saveString(clientId, for: clientIdKey)
     }
 
+    func setAuthMode(_ mode: BSAuthMode) {
+        database.setString(mode.rawValue, forKey: authModeKey)
+    }
+
     var institutionBaseURL: String? {
         guard let url = savedInstitutionURL, !url.isEmpty else { return nil }
         var cleaned = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -77,6 +108,34 @@ class BrightspaceService: NSObject {
         }
         return cleaned
     }
+
+    // MARK: - Cookie-Based Auth
+
+    func saveCookieLogin(cookies: [HTTPCookie]) {
+        for cookie in cookies {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
+
+        let cookieProperties = cookies.compactMap { $0.properties }
+        if let data = try? NSKeyedArchiver.archivedData(withRootObject: cookieProperties, requiringSecureCoding: false) {
+            database.saveCollection(data, forKey: cookieDataKey)
+        }
+
+        database.setBool(true, forKey: "bs_cookie_logged_in")
+        setAuthMode(.cookieSession)
+    }
+
+    private func restoreSavedCookies() {
+        guard let data: Data = database.loadCollection(forKey: cookieDataKey, as: Data.self) else { return }
+        guard let properties = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSDate.self, NSURL.self], from: data) as? [[HTTPCookiePropertyKey: Any]] else { return }
+        for props in properties {
+            if let cookie = HTTPCookie(properties: props) {
+                HTTPCookieStorage.shared.setCookie(cookie)
+            }
+        }
+    }
+
+    // MARK: - OAuth2 Auth
 
     func buildAuthURL() -> URL? {
         guard let clientId = savedClientId, !clientId.isEmpty else { return nil }
@@ -127,6 +186,7 @@ class BrightspaceService: NSObject {
 
         let tokenResponse = try JSONDecoder().decode(BSTokenResponse.self, from: data)
         saveTokens(tokenResponse)
+        setAuthMode(.oauth2)
         return tokenResponse
     }
 
@@ -200,7 +260,18 @@ class BrightspaceService: NSObject {
         return token
     }
 
+    // MARK: - Authenticated Requests
+
     private func authenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
+        switch currentAuthMode {
+        case .oauth2:
+            return try await oauthAuthenticatedRequest(url: url)
+        case .cookieSession:
+            return try await cookieAuthenticatedRequest(url: url)
+        }
+    }
+
+    private func oauthAuthenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
         let token = try await getValidAccessToken()
 
         var request = URLRequest(url: URL(string: url)!)
@@ -225,6 +296,37 @@ class BrightspaceService: NSObject {
 
         return (data, httpResponse)
     }
+
+    private func cookieAuthenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
+        guard let requestURL = URL(string: url) else {
+            throw BrightspaceError.apiFailed
+        }
+
+        var request = URLRequest(url: requestURL)
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        if let cookies = HTTPCookieStorage.shared.cookies(for: requestURL) {
+            let headers = HTTPCookie.requestHeaderFields(with: cookies)
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+        }
+
+        let (data, response) = try await cookieSession.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw BrightspaceError.apiFailed
+        }
+
+        if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
+            database.setBool(false, forKey: "bs_cookie_logged_in")
+            throw BrightspaceError.sessionExpired
+        }
+
+        return (data, httpResponse)
+    }
+
+    // MARK: - API Methods
 
     func fetchMyEnrollments() async throws -> [BSMyEnrollment] {
         guard let baseURL = institutionBaseURL else {
@@ -370,5 +472,19 @@ class BrightspaceService: NSObject {
         cachedToken = nil
         tokenExpiry = nil
         database.removeValue(forKey: tokenExpiryKey)
+        database.setBool(false, forKey: "bs_cookie_logged_in")
+
+        if let baseURL = institutionBaseURL, let url = URL(string: baseURL) {
+            if let cookies = HTTPCookieStorage.shared.cookies(for: url) {
+                for cookie in cookies {
+                    HTTPCookieStorage.shared.deleteCookie(cookie)
+                }
+            }
+        }
+
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: [WKWebsiteDataTypeCookies, WKWebsiteDataTypeSessionStorage],
+            modifiedSince: .distantPast
+        ) {}
     }
 }

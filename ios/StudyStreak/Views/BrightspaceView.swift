@@ -17,6 +17,20 @@ struct BrightspaceView: View {
         .sheet(isPresented: $viewModel.showSetupSheet) {
             BrightspaceSetupSheet(viewModel: viewModel)
         }
+        .fullScreenCover(isPresented: $viewModel.showWebLogin) {
+            BSWebLoginView(
+                institutionURL: viewModel.institutionURL,
+                onLoginSuccess: { cookies in
+                    viewModel.handleWebLoginSuccess(cookies: cookies)
+                },
+                onDismiss: {
+                    viewModel.handleWebLoginDismiss()
+                }
+            )
+        }
+        .sheet(isPresented: $viewModel.showAdvancedSetup) {
+            BrightspaceAdvancedSetupSheet(viewModel: viewModel)
+        }
         .task {
             if viewModel.isSignedIn {
                 await viewModel.refreshIfNeeded()
@@ -26,8 +40,8 @@ struct BrightspaceView: View {
 
     private var signInView: some View {
         ScrollView {
-            VStack(spacing: 28) {
-                Spacer().frame(height: 40)
+            VStack(spacing: 24) {
+                Spacer().frame(height: 32)
 
                 ZStack {
                     Circle()
@@ -38,17 +52,17 @@ struct BrightspaceView: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 110, height: 110)
+                        .frame(width: 100, height: 100)
 
                     Image(systemName: "building.columns.fill")
-                        .font(.system(size: 44))
+                        .font(.system(size: 40))
                         .foregroundStyle(
                             LinearGradient(colors: [.orange, .red], startPoint: .topLeading, endPoint: .bottomTrailing)
                         )
                         .symbolEffect(.pulse, options: .repeating.speed(0.3))
                 }
 
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Text("D2L Brightspace")
                         .font(.title2.bold())
 
@@ -59,7 +73,68 @@ struct BrightspaceView: View {
                         .padding(.horizontal, 24)
                 }
 
-                VStack(spacing: 12) {
+                VStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Your School's Brightspace URL")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 4)
+
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe")
+                                .font(.body)
+                                .foregroundStyle(.orange)
+                            TextField("mycollege.brightspace.com", text: $viewModel.institutionURL)
+                                .font(.body)
+                                .textContentType(.URL)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+                        .padding(14)
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .clipShape(.rect(cornerRadius: 12))
+
+                        Text("Enter the URL you use to access Brightspace")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 4)
+                    }
+                    .padding(.horizontal)
+
+                    Button {
+                        viewModel.startWebLogin()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.right.circle.fill")
+                            Text("Sign In with Brightspace")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(
+                            LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                        )
+                        .clipShape(.rect(cornerRadius: 14))
+                    }
+                    .disabled(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .opacity(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.6 : 1)
+                    .padding(.horizontal)
+                }
+
+                if let error = viewModel.signInError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    .padding(.horizontal)
+                }
+
+                VStack(spacing: 10) {
                     featureRow(icon: "book.fill", title: "Course Sync", subtitle: "Import all your enrolled courses")
                     featureRow(icon: "chart.bar.fill", title: "Live Grades", subtitle: "Track grades across all classes")
                     featureRow(icon: "doc.text.fill", title: "Assignments", subtitle: "See upcoming deadlines & dropbox items")
@@ -69,68 +144,18 @@ struct BrightspaceView: View {
                 }
                 .padding(.horizontal)
 
-                VStack(spacing: 12) {
-                    if !viewModel.isConfigured {
-                        Button {
-                            viewModel.showSetupSheet = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "gear")
-                                Text("Configure Brightspace")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(
-                                LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
-                            )
-                            .clipShape(.rect(cornerRadius: 14))
-                        }
-                        .padding(.horizontal, 32)
-                    } else {
-                        Button {
-                            viewModel.signIn()
-                        } label: {
-                            HStack(spacing: 8) {
-                                if viewModel.isSigningIn {
-                                    ProgressView()
-                                        .tint(.white)
-                                        .controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.right.circle.fill")
-                                }
-                                Text("Sign In to Brightspace")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(
-                                LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
-                            )
-                            .clipShape(.rect(cornerRadius: 14))
-                        }
-                        .disabled(viewModel.isSigningIn)
-                        .padding(.horizontal, 32)
-
-                        Button {
-                            viewModel.showSetupSheet = true
-                        } label: {
-                            Text("Change Institution Settings")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
+                Button {
+                    viewModel.showAdvancedSetup = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "gearshape.2")
+                            .font(.caption)
+                        Text("Advanced Setup (OAuth2)")
+                            .font(.caption.weight(.medium))
                     }
+                    .foregroundStyle(.secondary)
                 }
-
-                if let error = viewModel.signInError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                }
+                .padding(.top, 4)
 
                 Spacer()
             }
@@ -1873,10 +1898,10 @@ struct BrightspaceSetupSheet: View {
                                 .foregroundStyle(.orange)
                         }
 
-                        Text("Brightspace Setup")
+                        Text("Brightspace Settings")
                             .font(.headline)
 
-                        Text("Enter your college's Brightspace details to connect.")
+                        Text("Manage your Brightspace connection.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -1898,33 +1923,37 @@ struct BrightspaceSetupSheet: View {
                     Text("The URL you use to access Brightspace (e.g. mycollege.brightspace.com)")
                 }
 
-                Section {
-                    TextField("Client ID from Brightspace admin", text: $viewModel.clientId)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                } header: {
-                    Text("OAuth2 Client ID")
-                } footer: {
-                    Text("Ask your college's IT department or Brightspace admin for the OAuth2 Client ID. They need to register an app with redirect URI: studystreak://brightspace/callback")
-                }
-
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("How to get Client ID", systemImage: "questionmark.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            setupStep(number: 1, text: "Contact your college's IT/LMS admin")
-                            setupStep(number: 2, text: "Request an OAuth2 app registration")
-                            setupStep(number: 3, text: "Provide redirect URI: studystreak://brightspace/callback")
-                            setupStep(number: 4, text: "They'll give you a Client ID to enter above")
+                if viewModel.isSignedIn {
+                    Section {
+                        if let profile = viewModel.userProfile {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.circle.fill")
+                                    .font(.title2)
+                                    .foregroundStyle(.orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.displayName)
+                                        .font(.subheadline.weight(.medium))
+                                    if let unique = profile.uniqueName {
+                                        Text(unique)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
                         }
+
+                        Button(role: .destructive) {
+                            viewModel.signOut()
+                            dismiss()
+                        } label: {
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    } header: {
+                        Text("Account")
                     }
-                    .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("Setup")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1932,17 +1961,115 @@ struct BrightspaceSetupSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        viewModel.saveConfiguration()
+                        viewModel.saveInstitutionURL()
                         dismiss()
                     }
                     .fontWeight(.semibold)
-                    .disabled(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+struct BrightspaceAdvancedSetupSheet: View {
+    @Bindable var viewModel: BrightspaceViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.orange.opacity(0.12))
+                                .frame(width: 56, height: 56)
+                            Image(systemName: "lock.shield.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.orange)
+                        }
+
+                        Text("OAuth2 Setup")
+                            .font(.headline)
+
+                        Text("Use this if your institution provides OAuth2 credentials for API access.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .listRowBackground(Color.clear)
+
+                Section {
+                    TextField("mycollege.brightspace.com", text: $viewModel.institutionURL)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("Institution URL")
+                }
+
+                Section {
+                    TextField("Client ID", text: $viewModel.clientId)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("OAuth2 Client ID")
+                } footer: {
+                    Text("Ask your college's IT department for the OAuth2 Client ID. Redirect URI: studystreak://brightspace/callback")
+                }
+
+                Section {
+                    Button {
+                        viewModel.saveConfiguration()
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            viewModel.signInWithOAuth()
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("Save & Sign In with OAuth2", systemImage: "arrow.right.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                        }
+                    }
+                    .disabled(
+                        viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        viewModel.clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("How to get OAuth2 credentials", systemImage: "questionmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            advancedStep(number: 1, text: "Contact your college's IT/LMS admin")
+                            advancedStep(number: 2, text: "Request an OAuth2 app registration")
+                            advancedStep(number: 3, text: "Provide redirect URI: studystreak://brightspace/callback")
+                            advancedStep(number: 4, text: "Enter the Client ID above")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("Advanced Setup")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
             }
         }
     }
 
-    private func setupStep(number: Int, text: String) -> some View {
+    private func advancedStep(number: Int, text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text("\(number)")
                 .font(.caption2.bold())
