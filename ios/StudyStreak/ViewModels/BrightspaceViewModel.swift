@@ -1,0 +1,743 @@
+import SwiftUI
+import UIKit
+import AuthenticationServices
+
+@Observable
+class BrightspaceViewModel {
+    var enrollments: [BSMyEnrollment] = []
+    var gradeValues: [Int: [BSGradeValue]] = [:]
+    var dropboxFolders: [Int: [BSDropboxFolder]] = [:]
+    var newsItems: [Int: [BSNewsItem]] = [:]
+    var contentModules: [Int: [BSContentModule]] = [:]
+    var discussionForums: [Int: [BSDiscussionForum]] = [:]
+    var calendarEvents: [Int: [BSCalendarEvent]] = [:]
+
+    var isSignedIn: Bool = false
+    var isLoading: Bool = false
+    var isSigningIn: Bool = false
+    var isSyncing: Bool = false
+    var errorMessage: String?
+    var signInError: String?
+    var userProfile: BSWhoAmIResponse?
+    var lastSyncedAt: Date?
+
+    var institutionURL: String = ""
+    var clientId: String = ""
+    var showSetupSheet: Bool = false
+    var selectedTab: BrightspaceTab = .dashboard
+    var courseSearchText: String = ""
+    var selectedCourseDetail: BSMyEnrollment?
+    var whatIfGrades: [Int: [BSWhatIfGrade]] = [:]
+    var showGPACalculator: Bool = false
+    var selectedGPACourse: Int?
+    var courseNotificationPrefs: [Int: Bool] = [:]
+    var upcomingFilter: UpcomingFilter = .all
+    var showWhatIfCalculator: [Int: Bool] = [:]
+
+    enum UpcomingFilter: String, CaseIterable {
+        case all = "All"
+        case dueToday = "Today"
+        case dueSoon = "Next 48h"
+        case thisWeek = "This Week"
+        case overdue = "Overdue"
+    }
+
+    enum BrightspaceTab: String, CaseIterable {
+        case dashboard = "Dashboard"
+        case courses = "Courses"
+        case upcoming = "Upcoming"
+        case grades = "Grades"
+        case calendar = "Calendar"
+        case news = "News"
+    }
+
+    private let service = BrightspaceService.shared
+    private var authSession: ASWebAuthenticationSession?
+    private var contextProvider: BSPresentationContextProvider?
+
+    init() {
+        isSignedIn = service.isSignedIn
+        userProfile = service.savedUserProfile
+        institutionURL = service.savedInstitutionURL ?? ""
+        clientId = service.savedClientId ?? ""
+    }
+
+    var isConfigured: Bool {
+        !institutionURL.isEmpty && !clientId.isEmpty
+    }
+
+    func saveConfiguration() {
+        let cleaned = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        service.saveInstitutionURL(cleaned)
+        service.saveClientId(clientId.trimmingCharacters(in: .whitespacesAndNewlines))
+        institutionURL = cleaned
+    }
+
+    var activeCourses: [BSMyEnrollment] {
+        enrollments.filter { $0.access?.isActive == true || $0.access?.canAccess == true }
+    }
+
+    var filteredCourses: [BSMyEnrollment] {
+        let courses = activeCourses
+        guard !courseSearchText.isEmpty else { return courses }
+        return courses.filter {
+            $0.orgUnit.name.localizedStandardContains(courseSearchText) ||
+            ($0.orgUnit.code ?? "").localizedStandardContains(courseSearchText)
+        }
+    }
+
+    var overallGPA: Double? {
+        let courseAverages = activeCourses.compactMap { courseGradeAverage(for: $0.orgUnit.id) }
+        guard !courseAverages.isEmpty else { return nil }
+        return courseAverages.reduce(0, +) / Double(courseAverages.count)
+    }
+
+    var totalUpcomingCount: Int {
+        upcomingAssignments().count
+    }
+
+    var totalOverdueCount: Int {
+        overdueAssignments().count
+    }
+
+    var totalNewsCount: Int {
+        newsItems.values.reduce(0) { $0 + $1.count }
+    }
+
+    func signIn() {
+        signInError = nil
+
+        guard isConfigured else {
+            signInError = "Please configure your institution URL and Client ID first."
+            showSetupSheet = true
+            return
+        }
+
+        saveConfiguration()
+
+        guard let authURL = service.buildAuthURL() else {
+            signInError = "Failed to build authentication URL. Check your Client ID."
+            return
+        }
+
+        isSigningIn = true
+
+        let session = ASWebAuthenticationSession(url: authURL, callback: .customScheme("studystreak")) { [weak self] callbackURL, error in
+            Task { @MainActor in
+                guard let self else { return }
+                defer { self.isSigningIn = false }
+
+                if let error {
+                    if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                        return
+                    }
+                    self.signInError = "Sign-in failed: \(error.localizedDescription)"
+                    return
+                }
+
+                guard let callbackURL,
+                      let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
+                      let code = components.queryItems?.first(where: { $0.name == "code" })?.value else {
+                    self.signInError = "Failed to get authorization code."
+                    return
+                }
+
+                if let errorParam = components.queryItems?.first(where: { $0.name == "error" })?.value {
+                    self.signInError = "Brightspace returned error: \(errorParam)"
+                    return
+                }
+
+                do {
+                    _ = try await self.service.exchangeCodeForToken(code: code)
+                    self.isSignedIn = true
+                    await self.loadInitialData()
+                } catch {
+                    self.signInError = error.localizedDescription
+                }
+            }
+        }
+
+        session.prefersEphemeralWebBrowserSession = false
+
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let window = scene.windows.first,
+              window.rootViewController != nil else {
+            isSigningIn = false
+            return
+        }
+
+        let provider = BSPresentationContextProvider(anchor: window)
+        contextProvider = provider
+        authSession = session
+        session.presentationContextProvider = provider
+        session.start()
+    }
+
+    func signOut() {
+        service.signOut()
+        isSignedIn = false
+        enrollments = []
+        gradeValues = [:]
+        dropboxFolders = [:]
+        newsItems = [:]
+        contentModules = [:]
+        discussionForums = [:]
+        calendarEvents = [:]
+        userProfile = nil
+        signInError = nil
+        authSession = nil
+        contextProvider = nil
+        courseSearchText = ""
+        selectedCourseDetail = nil
+    }
+
+    func loadInitialData() async {
+        isSyncing = true
+        defer {
+            isSyncing = false
+            lastSyncedAt = Date()
+        }
+
+        await loadEnrollments()
+
+        do {
+            userProfile = try await service.fetchWhoAmI()
+        } catch {}
+
+        await withTaskGroup(of: Void.self) { group in
+            for enrollment in activeCourses {
+                let orgId = enrollment.orgUnit.id
+                group.addTask { await self.loadGrades(for: orgId) }
+                group.addTask { await self.loadDropboxFolders(for: orgId) }
+                group.addTask { await self.loadNews(for: orgId) }
+                group.addTask { await self.loadContentModules(for: orgId) }
+                group.addTask { await self.loadDiscussionForums(for: orgId) }
+                group.addTask { await self.loadCalendarEvents(for: orgId) }
+            }
+        }
+
+        TeacherPostNotificationService.shared.checkForNewBSNews(newsItems: newsItems, enrollments: activeCourses)
+    }
+
+    func refreshIfNeeded() async {
+        guard isSignedIn, !isLoading, !isSyncing else { return }
+        if let last = lastSyncedAt, Date().timeIntervalSince(last) < 300 { return }
+        await loadInitialData()
+    }
+
+    var lastSyncedLabel: String? {
+        guard let lastSyncedAt else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: lastSyncedAt, relativeTo: Date())
+    }
+
+    func loadEnrollments() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            enrollments = try await service.fetchMyEnrollments()
+        } catch {
+            if case BrightspaceError.notSignedIn = error {
+                isSignedIn = false
+            } else if case BrightspaceError.sessionExpired = error {
+                isSignedIn = false
+                signInError = "Your session expired. Please sign in again."
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadGrades(for orgUnitId: Int) async {
+        do {
+            let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
+            gradeValues[orgUnitId] = grades
+        } catch {
+            gradeValues[orgUnitId] = []
+        }
+    }
+
+    func loadDropboxFolders(for orgUnitId: Int) async {
+        do {
+            let folders = try await service.fetchDropboxFolders(orgUnitId: orgUnitId)
+            dropboxFolders[orgUnitId] = folders
+        } catch {
+            dropboxFolders[orgUnitId] = []
+        }
+    }
+
+    func loadNews(for orgUnitId: Int) async {
+        do {
+            let items = try await service.fetchNews(orgUnitId: orgUnitId)
+            newsItems[orgUnitId] = items
+        } catch {
+            newsItems[orgUnitId] = []
+        }
+    }
+
+    func gradesForCourse(_ orgUnitId: Int) -> [BSGradeValue] {
+        gradeValues[orgUnitId] ?? []
+    }
+
+    func assignmentsForCourse(_ orgUnitId: Int) -> [BSDropboxFolder] {
+        dropboxFolders[orgUnitId] ?? []
+    }
+
+    func newsForCourse(_ orgUnitId: Int) -> [BSNewsItem] {
+        newsItems[orgUnitId] ?? []
+    }
+
+    func courseGradeAverage(for orgUnitId: Int) -> Double? {
+        let grades = gradesForCourse(orgUnitId)
+        let graded = grades.filter { $0.pointsNumerator != nil && $0.pointsDenominator != nil }
+        guard !graded.isEmpty else { return nil }
+        var totalNum: Double = 0
+        var totalDen: Double = 0
+        for g in graded {
+            totalNum += g.pointsNumerator ?? 0
+            totalDen += g.pointsDenominator ?? 0
+        }
+        guard totalDen > 0 else { return nil }
+        return (totalNum / totalDen) * 100
+    }
+
+    func upcomingAssignments() -> [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)] {
+        var result: [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)] = []
+        let now = Date()
+        for enrollment in activeCourses {
+            let folders = assignmentsForCourse(enrollment.orgUnit.id)
+            for folder in folders {
+                if let due = folder.dueAsDate, due > now {
+                    result.append((enrollment: enrollment, folder: folder))
+                }
+            }
+        }
+        return result.sorted { ($0.folder.dueAsDate ?? .distantFuture) < ($1.folder.dueAsDate ?? .distantFuture) }
+    }
+
+    func overdueAssignments() -> [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)] {
+        var result: [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)] = []
+        let now = Date()
+        for enrollment in activeCourses {
+            let folders = assignmentsForCourse(enrollment.orgUnit.id)
+            for folder in folders {
+                if let due = folder.dueAsDate, due < now {
+                    result.append((enrollment: enrollment, folder: folder))
+                }
+            }
+        }
+        return result.sorted { ($0.folder.dueAsDate ?? .distantPast) > ($1.folder.dueAsDate ?? .distantPast) }
+    }
+
+    var allNewsItems: [(enrollment: BSMyEnrollment, news: BSNewsItem)] {
+        var result: [(enrollment: BSMyEnrollment, news: BSNewsItem)] = []
+        for enrollment in activeCourses {
+            let items = newsForCourse(enrollment.orgUnit.id)
+            for item in items {
+                result.append((enrollment: enrollment, news: item))
+            }
+        }
+        return result
+    }
+
+    var totalAssignments: Int {
+        dropboxFolders.values.reduce(0) { $0 + $1.count }
+    }
+
+    var totalGradedItems: Int {
+        gradeValues.values.reduce(0) { total, grades in
+            total + grades.filter { $0.pointsNumerator != nil }.count
+        }
+    }
+
+    func contentForCourse(_ orgUnitId: Int) -> [BSContentModule] {
+        contentModules[orgUnitId] ?? []
+    }
+
+    func forumsForCourse(_ orgUnitId: Int) -> [BSDiscussionForum] {
+        discussionForums[orgUnitId] ?? []
+    }
+
+    func eventsForCourse(_ orgUnitId: Int) -> [BSCalendarEvent] {
+        calendarEvents[orgUnitId] ?? []
+    }
+
+    func loadContentModules(for orgUnitId: Int) async {
+        do {
+            let modules = try await service.fetchContentModules(orgUnitId: orgUnitId)
+            contentModules[orgUnitId] = modules
+        } catch {
+            contentModules[orgUnitId] = []
+        }
+    }
+
+    func loadDiscussionForums(for orgUnitId: Int) async {
+        do {
+            let forums = try await service.fetchDiscussionForums(orgUnitId: orgUnitId)
+            discussionForums[orgUnitId] = forums
+        } catch {
+            discussionForums[orgUnitId] = []
+        }
+    }
+
+    func loadCalendarEvents(for orgUnitId: Int) async {
+        do {
+            let events = try await service.fetchCalendarEvents(orgUnitId: orgUnitId)
+            calendarEvents[orgUnitId] = events
+        } catch {
+            calendarEvents[orgUnitId] = []
+        }
+    }
+
+    var sortedNewsItems: [(enrollment: BSMyEnrollment, news: BSNewsItem)] {
+        allNewsItems.sorted { lhs, rhs in
+            let lhsDate = parseISO8601(lhs.news.createdDate)
+            let rhsDate = parseISO8601(rhs.news.createdDate)
+            return (lhsDate ?? .distantPast) > (rhsDate ?? .distantPast)
+        }
+    }
+
+    var allCalendarEvents: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)] {
+        var result: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)] = []
+        for enrollment in activeCourses {
+            let events = eventsForCourse(enrollment.orgUnit.id)
+            for event in events {
+                result.append((enrollment: enrollment, event: event))
+            }
+        }
+        return result.sorted {
+            ($0.event.startAsDate ?? .distantFuture) < ($1.event.startAsDate ?? .distantFuture)
+        }
+    }
+
+    var upcomingCalendarEvents: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)] {
+        let now = Date()
+        return allCalendarEvents.filter { ($0.event.startAsDate ?? .distantPast) >= now }
+    }
+
+    var todayEvents: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)] {
+        let cal = Calendar.current
+        return allCalendarEvents.filter {
+            guard let date = $0.event.startAsDate else { return false }
+            return cal.isDateInToday(date)
+        }
+    }
+
+    var thisWeekAssignmentCount: Int {
+        let now = Date()
+        let weekEnd = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now
+        return upcomingAssignments().filter {
+            guard let due = $0.folder.dueAsDate else { return false }
+            return due >= now && due <= weekEnd
+        }.count
+    }
+
+    var unreadNewsCount: Int {
+        let oneDayAgo = Date().addingTimeInterval(-86400)
+        return sortedNewsItems.filter {
+            let date = parseISO8601($0.news.createdDate)
+            return (date ?? .distantPast) > oneDayAgo
+        }.count
+    }
+
+    func parseISO8601(_ string: String?) -> Date? {
+        guard let string else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+    }
+
+    func upcomingAssignmentsForCourse(_ orgUnitId: Int) -> [BSDropboxFolder] {
+        let now = Date()
+        return (dropboxFolders[orgUnitId] ?? [])
+            .filter { folder in
+                guard let due = folder.dueAsDate, due > now else { return false }
+                return true
+            }
+            .sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+    }
+
+    var weeklyDeadlineTimeline: [BSWeekDay] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0..<7).map { offset in
+            let date = cal.date(byAdding: .day, value: offset, to: today)!
+            let assignments = upcomingAssignments().filter { item in
+                guard let due = item.folder.dueAsDate else { return false }
+                return cal.isDate(due, inSameDayAs: date)
+            }
+            return BSWeekDay(date: date, assignments: assignments.map { $0.folder }, courseNames: assignments.map { $0.enrollment.orgUnit.name })
+        }
+    }
+
+    var courseCompletionStats: [(enrollment: BSMyEnrollment, graded: Int, total: Int)] {
+        activeCourses.compactMap { enrollment in
+            let orgId = enrollment.orgUnit.id
+            let totalAssignments = assignmentsForCourse(orgId).count
+            guard totalAssignments > 0 else { return nil }
+            let gradedCount = gradesForCourse(orgId).filter { $0.pointsNumerator != nil }.count
+            return (enrollment: enrollment, graded: gradedCount, total: totalAssignments)
+        }
+    }
+
+    var highestGradeCourse: (name: String, grade: Double)? {
+        let courseAverages = activeCourses.compactMap { enrollment -> (String, Double)? in
+            guard let avg = courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+            return (enrollment.orgUnit.name, avg)
+        }
+        return courseAverages.max(by: { $0.1 < $1.1 })
+    }
+
+    var lowestGradeCourse: (name: String, grade: Double)? {
+        let courseAverages = activeCourses.compactMap { enrollment -> (String, Double)? in
+            guard let avg = courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+            return (enrollment.orgUnit.name, avg)
+        }
+        return courseAverages.min(by: { $0.1 < $1.1 })
+    }
+
+    var nextDeadline: (folder: BSDropboxFolder, courseName: String, timeRemaining: String)? {
+        guard let next = upcomingAssignments().first else { return nil }
+        guard let due = next.folder.dueAsDate else { return nil }
+        let remaining = due.timeIntervalSince(Date())
+        let hours = Int(remaining / 3600)
+        let timeStr: String
+        if hours < 1 {
+            timeStr = "\(max(1, Int(remaining / 60)))m left"
+        } else if hours < 24 {
+            timeStr = "\(hours)h left"
+        } else {
+            let days = hours / 24
+            timeStr = "\(days)d \(hours % 24)h left"
+        }
+        return (folder: next.folder, courseName: next.enrollment.orgUnit.name, timeRemaining: timeStr)
+    }
+
+    var dueTodayCount: Int {
+        let cal = Calendar.current
+        return upcomingAssignments().filter {
+            guard let due = $0.folder.dueAsDate else { return false }
+            return cal.isDateInToday(due)
+        }.count
+    }
+
+    var dueTomorrowCount: Int {
+        let cal = Calendar.current
+        return upcomingAssignments().filter {
+            guard let due = $0.folder.dueAsDate else { return false }
+            return cal.isDateInTomorrow(due)
+        }.count
+    }
+
+    // MARK: - GPA Calculator
+
+    func initializeWhatIfGrades(for orgUnitId: Int) {
+        let grades = gradesForCourse(orgUnitId)
+        whatIfGrades[orgUnitId] = grades.map { grade in
+            BSWhatIfGrade(
+                gradeObjectId: grade.id,
+                originalNumerator: grade.pointsNumerator,
+                originalDenominator: grade.pointsDenominator,
+                whatIfNumerator: grade.pointsNumerator ?? 0,
+                whatIfDenominator: grade.pointsDenominator ?? 100,
+                name: grade.gradeObjectName ?? "Grade Item"
+            )
+        }
+    }
+
+    func whatIfAverage(for orgUnitId: Int) -> Double? {
+        guard let grades = whatIfGrades[orgUnitId], !grades.isEmpty else { return nil }
+        let graded = grades.filter { $0.whatIfDenominator > 0 }
+        guard !graded.isEmpty else { return nil }
+        var totalNum: Double = 0
+        var totalDen: Double = 0
+        for g in graded {
+            totalNum += g.whatIfNumerator
+            totalDen += g.whatIfDenominator
+        }
+        guard totalDen > 0 else { return nil }
+        return (totalNum / totalDen) * 100
+    }
+
+    func resetWhatIfGrades(for orgUnitId: Int) {
+        initializeWhatIfGrades(for: orgUnitId)
+    }
+
+    func gradeTrend(for orgUnitId: Int) -> [BSGradeTrend] {
+        let grades = gradesForCourse(orgUnitId).filter { $0.pointsNumerator != nil && $0.pointsDenominator != nil }
+        return grades.enumerated().compactMap { index, grade in
+            guard let pct = grade.percentage else { return nil }
+            return BSGradeTrend(id: grade.id, name: grade.gradeObjectName ?? "Item \(index + 1)", percentage: pct, index: index)
+        }
+    }
+
+    func cumulativeGradeTrend(for orgUnitId: Int) -> [BSGradeTrend] {
+        let grades = gradesForCourse(orgUnitId).filter { $0.pointsNumerator != nil && $0.pointsDenominator != nil }
+        var cumNum: Double = 0
+        var cumDen: Double = 0
+        return grades.enumerated().compactMap { index, grade in
+            guard let num = grade.pointsNumerator, let den = grade.pointsDenominator, den > 0 else { return nil }
+            cumNum += num
+            cumDen += den
+            let pct = (cumNum / cumDen) * 100
+            return BSGradeTrend(id: grade.id, name: grade.gradeObjectName ?? "Item \(index + 1)", percentage: pct, index: index)
+        }
+    }
+
+    func assignmentStatus(_ folder: BSDropboxFolder) -> BSAssignmentStatus {
+        guard let due = folder.dueAsDate else { return .noDate }
+        let now = Date()
+        let cal = Calendar.current
+        if due < now { return .overdue }
+        if cal.isDateInToday(due) { return .dueToday }
+        let hoursUntilDue = cal.dateComponents([.hour], from: now, to: due).hour ?? 0
+        if hoursUntilDue <= 48 { return .dueSoon }
+        return .upcoming
+    }
+
+    // MARK: - Notification Preferences
+
+    func isNotificationsEnabled(for orgUnitId: Int) -> Bool {
+        courseNotificationPrefs[orgUnitId] ?? true
+    }
+
+    func toggleNotifications(for orgUnitId: Int) {
+        courseNotificationPrefs[orgUnitId] = !(courseNotificationPrefs[orgUnitId] ?? true)
+    }
+
+    // MARK: - Semester Stats
+
+    var semesterCreditsAttempted: Int {
+        activeCourses.count
+    }
+
+    var semesterGradedCourses: Int {
+        activeCourses.filter { courseGradeAverage(for: $0.orgUnit.id) != nil }.count
+    }
+
+    var gradeLetterDistribution: [String: Int] {
+        var dist: [String: Int] = [:]
+        for course in activeCourses {
+            guard let avg = courseGradeAverage(for: course.orgUnit.id) else { continue }
+            let letter = gradeLetter(for: avg)
+            dist[letter, default: 0] += 1
+        }
+        return dist
+    }
+
+    func gradeLetter(for percentage: Double) -> String {
+        switch percentage {
+        case 93...200: return "A"
+        case 90..<93: return "A-"
+        case 87..<90: return "B+"
+        case 83..<87: return "B"
+        case 80..<83: return "B-"
+        case 77..<80: return "C+"
+        case 73..<77: return "C"
+        case 70..<73: return "C-"
+        case 67..<70: return "D+"
+        case 60..<67: return "D"
+        default: return "F"
+        }
+    }
+
+    func gradePoints(for percentage: Double) -> Double {
+        switch percentage {
+        case 93...200: return 4.0
+        case 90..<93: return 3.7
+        case 87..<90: return 3.3
+        case 83..<87: return 3.0
+        case 80..<83: return 2.7
+        case 77..<80: return 2.3
+        case 73..<77: return 2.0
+        case 70..<73: return 1.7
+        case 67..<70: return 1.3
+        case 60..<67: return 1.0
+        default: return 0.0
+        }
+    }
+
+    var estimatedSemesterGPA: Double? {
+        let gradedCourses = activeCourses.compactMap { enrollment -> Double? in
+            guard let avg = courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+            return gradePoints(for: avg)
+        }
+        guard !gradedCourses.isEmpty else { return nil }
+        return gradedCourses.reduce(0, +) / Double(gradedCourses.count)
+    }
+
+    var urgentItemsCount: Int {
+        let dueTodayOrTomorrow = upcomingAssignments().filter { item in
+            guard let due = item.folder.dueAsDate else { return false }
+            let cal = Calendar.current
+            return cal.isDateInToday(due) || cal.isDateInTomorrow(due)
+        }.count
+        return dueTodayOrTomorrow + overdueAssignments().count
+    }
+
+    func filteredUpcomingAssignments() -> [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)] {
+        let now = Date()
+        let cal = Calendar.current
+        switch upcomingFilter {
+        case .all:
+            return upcomingAssignments()
+        case .dueToday:
+            return upcomingAssignments().filter {
+                guard let due = $0.folder.dueAsDate else { return false }
+                return cal.isDateInToday(due)
+            }
+        case .dueSoon:
+            return upcomingAssignments().filter {
+                guard let due = $0.folder.dueAsDate else { return false }
+                let hours = cal.dateComponents([.hour], from: now, to: due).hour ?? 0
+                return hours <= 48
+            }
+        case .thisWeek:
+            let weekEnd = cal.date(byAdding: .day, value: 7, to: now) ?? now
+            return upcomingAssignments().filter {
+                guard let due = $0.folder.dueAsDate else { return false }
+                return due <= weekEnd
+            }
+        case .overdue:
+            return overdueAssignments()
+        }
+    }
+
+    var focusNowItem: (folder: BSDropboxFolder, courseName: String, reason: String, urgencyLevel: Int)? {
+        let overdue = overdueAssignments()
+        if let first = overdue.first {
+            return (folder: first.folder, courseName: first.enrollment.orgUnit.name, reason: "Overdue — submit ASAP", urgencyLevel: 3)
+        }
+        let cal = Calendar.current
+        let dueTodayItems = upcomingAssignments().filter {
+            guard let due = $0.folder.dueAsDate else { return false }
+            return cal.isDateInToday(due)
+        }
+        if let first = dueTodayItems.first {
+            return (folder: first.folder, courseName: first.enrollment.orgUnit.name, reason: "Due today", urgencyLevel: 2)
+        }
+        let dueSoonItems = upcomingAssignments().filter {
+            guard let due = $0.folder.dueAsDate else { return false }
+            let hours = cal.dateComponents([.hour], from: Date(), to: due).hour ?? 0
+            return hours <= 48
+        }
+        if let first = dueSoonItems.first {
+            return (folder: first.folder, courseName: first.enrollment.orgUnit.name, reason: "Due within 48 hours", urgencyLevel: 1)
+        }
+        return nil
+    }
+}
+
+final class BSPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    let anchor: ASPresentationAnchor
+
+    init(anchor: ASPresentationAnchor) {
+        self.anchor = anchor
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated { anchor }
+    }
+}

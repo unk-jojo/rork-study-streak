@@ -1,0 +1,594 @@
+import SwiftUI
+
+struct AssignmentDetailView: View {
+    let viewModel: HomeworkViewModel
+    let assignment: Assignment
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var showEditSheet: Bool = false
+    @State private var completionTrigger: Int = 0
+    @State private var appeared: Bool = false
+
+    private var currentAssignment: Assignment {
+        viewModel.assignments.first(where: { $0.id == assignment.id }) ?? assignment
+    }
+
+    private var isTimerActive: Bool {
+        viewModel.activeTimerAssignmentId == currentAssignment.id
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    statusBanner
+                    headerCard
+
+                    if !currentAssignment.isCompleted {
+                        focusTimerCard
+                    }
+
+                    dueDateCard
+
+                    if !currentAssignment.description.isEmpty {
+                        descriptionCard
+                    }
+                    if !currentAssignment.subtasks.isEmpty {
+                        subtasksCard
+                    }
+                    detailsGrid
+                    actionButtons
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 32)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Assignment")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showEditSheet = true
+                    } label: {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.title3)
+                    }
+                }
+            }
+            .sheet(isPresented: $showEditSheet) {
+                AddAssignmentView(viewModel: viewModel, editingAssignment: currentAssignment)
+            }
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.35).delay(0.05)) {
+                    appeared = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if currentAssignment.isCompleted {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title3)
+                    .foregroundStyle(.green)
+                    .symbolEffect(.bounce, value: completionTrigger)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Completed")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.green)
+                    if let completedAt = currentAssignment.completedAt {
+                        Text(formatDate(completedAt))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(Color.green.opacity(0.08))
+            .clipShape(.rect(cornerRadius: 14))
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 8)
+        } else if currentAssignment.isOverdue {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                    .symbolEffect(.pulse, isActive: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Overdue by \(abs(currentAssignment.daysUntilDue)) day\(abs(currentAssignment.daysUntilDue) == 1 ? "" : "s")")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.red)
+                    Text("Was due \(formattedFullDate)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(Color.red.opacity(0.08))
+            .clipShape(.rect(cornerRadius: 14))
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 8)
+        } else if currentAssignment.isDueToday {
+            HStack(spacing: 10) {
+                Image(systemName: "clock.badge.exclamationmark.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Due Today")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.orange)
+                    let formatter = DateFormatter()
+                    let _ = formatter.dateFormat = "h:mm a"
+                    Text("at \(formatter.string(from: currentAssignment.dueDate))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(Color.orange.opacity(0.08))
+            .clipShape(.rect(cornerRadius: 14))
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 8)
+        }
+    }
+
+    private var headerCard: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: currentAssignment.type.iconName)
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Color.fromName(currentAssignment.type.colorName).gradient)
+                    .clipShape(.rect(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(currentAssignment.type.rawValue)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.fromName(currentAssignment.type.colorName))
+                        .textCase(.uppercase)
+
+                    Text(currentAssignment.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(currentAssignment.isCompleted ? .secondary : .primary)
+                        .strikethrough(currentAssignment.isCompleted)
+                }
+
+                Spacer()
+            }
+
+            HStack(spacing: 16) {
+                Label(currentAssignment.className, systemImage: "folder.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: currentAssignment.priority.iconName)
+                        .font(.caption.weight(.bold))
+                    Text(currentAssignment.priority.rawValue)
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(Color.fromName(currentAssignment.priority.colorName))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.fromName(currentAssignment.priority.colorName).opacity(0.12))
+                .clipShape(Capsule())
+
+                if currentAssignment.isFromGoogleClassroom {
+                    Image(systemName: "building.columns.fill")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var focusTimerCard: some View {
+        VStack(spacing: 14) {
+            if isTimerActive {
+                VStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "timer")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.blue)
+                            .symbolEffect(.pulse, isActive: true)
+
+                        Text("Focus Timer Active")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.blue)
+
+                        Spacer()
+                    }
+
+                    Text(viewModel.formattedTimerTime)
+                        .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+
+                    if currentAssignment.estimatedMinutes > 0 {
+                        let estimatedSeconds = currentAssignment.estimatedMinutes * 60
+                        let progress = min(Double(viewModel.timerElapsedSeconds) / Double(estimatedSeconds), 1.0)
+
+                        VStack(spacing: 6) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color(.quaternarySystemFill))
+                                    Capsule()
+                                        .fill(
+                                            progress >= 1.0 ? Color.orange :
+                                            progress >= 0.75 ? Color.yellow : Color.blue
+                                        )
+                                        .frame(width: geo.size.width * progress)
+                                        .animation(.linear(duration: 1), value: progress)
+                                }
+                            }
+                            .frame(height: 6)
+                            .clipShape(Capsule())
+
+                            Text("\(Int(progress * 100))% of estimated \(formatMinutes(currentAssignment.estimatedMinutes))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) {
+                            viewModel.stopTimer()
+                        }
+                    } label: {
+                        Label("Stop Timer", systemImage: "stop.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.red.opacity(0.12))
+                            .foregroundStyle(.red)
+                            .clipShape(.rect(cornerRadius: 12))
+                    }
+                }
+            } else {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Ready to focus?")
+                            .font(.subheadline.weight(.semibold))
+
+                        if currentAssignment.estimatedMinutes > 0 {
+                            Text("Estimated: \(formatMinutes(currentAssignment.estimatedMinutes))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) {
+                            viewModel.startTimer(for: currentAssignment.id)
+                        }
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(Color.blue)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .sensoryFeedback(.impact(flexibility: .soft), trigger: isTimerActive)
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            isTimerActive ?
+            Color.blue.opacity(0.04) :
+            Color(.secondarySystemGroupedBackground)
+        )
+        .clipShape(.rect(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(isTimerActive ? Color.blue.opacity(0.2) : .clear, lineWidth: 1)
+        )
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var dueDateCard: some View {
+        HStack(spacing: 14) {
+            VStack(spacing: 2) {
+                Text(monthString)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .textCase(.uppercase)
+
+                Text(dayString)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 56, height: 56)
+            .background(dueDateCardColor.gradient)
+            .clipShape(.rect(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(formattedFullDate)
+                    .font(.subheadline.weight(.semibold))
+
+                Text(dueDateLabel)
+                    .font(.caption)
+                    .foregroundStyle(dueDateLabelColor)
+            }
+
+            Spacer()
+
+            if currentAssignment.estimatedMinutes > 0 {
+                VStack(spacing: 4) {
+                    Image(systemName: "clock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                    Text(formatMinutes(currentAssignment.estimatedMinutes))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("estimated")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.blue.opacity(0.08))
+                .clipShape(.rect(cornerRadius: 10))
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var descriptionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Notes", systemImage: "note.text")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Text(currentAssignment.description)
+                .font(.body)
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var subtasksCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Subtasks", systemImage: "checklist")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                let completed = currentAssignment.subtasks.filter(\.isCompleted).count
+                Text("\(completed)/\(currentAssignment.subtasks.count)")
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(currentAssignment.subtasks) { subtask in
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) {
+                            viewModel.toggleSubtask(assignmentId: currentAssignment.id, subtaskId: subtask.id)
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: subtask.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.body)
+                                .foregroundStyle(subtask.isCompleted ? .green : Color(.tertiaryLabel))
+                                .symbolEffect(.bounce, value: subtask.isCompleted)
+
+                            Text(subtask.title)
+                                .font(.subheadline)
+                                .foregroundStyle(subtask.isCompleted ? .secondary : .primary)
+                                .strikethrough(subtask.isCompleted)
+
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.impact(flexibility: .soft), trigger: subtask.isCompleted)
+
+                    if subtask.id != currentAssignment.subtasks.last?.id {
+                        Divider()
+                            .padding(.leading, 36)
+                    }
+                }
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(.quaternarySystemFill))
+                    Capsule()
+                        .fill(currentAssignment.subtaskProgress >= 1.0 ? Color.green : Color.orange)
+                        .frame(width: geo.size.width * currentAssignment.subtaskProgress)
+                        .animation(.spring(duration: 0.4), value: currentAssignment.subtaskProgress)
+                }
+            }
+            .frame(height: 6)
+            .clipShape(Capsule())
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var detailsGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            DetailTile(icon: "calendar.badge.plus", label: "Created", value: formatShortDate(currentAssignment.createdAt), color: .secondary)
+
+            if let completedAt = currentAssignment.completedAt {
+                DetailTile(icon: "checkmark.circle", label: "Completed", value: formatShortDate(completedAt), color: .green)
+            }
+
+            DetailTile(icon: currentAssignment.type.iconName, label: "Type", value: currentAssignment.type.rawValue, color: Color.fromName(currentAssignment.type.colorName))
+
+            DetailTile(icon: currentAssignment.priority.iconName, label: "Priority", value: currentAssignment.priority.rawValue, color: Color.fromName(currentAssignment.priority.colorName))
+
+            if currentAssignment.reminderEnabled {
+                DetailTile(icon: "bell.fill", label: "Reminder", value: "On", color: .orange)
+            }
+
+            if currentAssignment.isFromGoogleClassroom {
+                DetailTile(icon: "building.columns.fill", label: "Source", value: "Classroom", color: .blue)
+            }
+        }
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var actionButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                withAnimation(.spring(duration: 0.3)) {
+                    viewModel.toggleCompletion(currentAssignment)
+                    completionTrigger += 1
+                }
+            } label: {
+                Label(
+                    currentAssignment.isCompleted ? "Mark as Incomplete" : "Mark as Complete",
+                    systemImage: currentAssignment.isCompleted ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill"
+                )
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(currentAssignment.isCompleted ? Color(.tertiarySystemFill) : Color.green)
+                .foregroundStyle(currentAssignment.isCompleted ? Color.primary : Color.white)
+                .clipShape(.rect(cornerRadius: 14))
+            }
+            .sensoryFeedback(.success, trigger: completionTrigger)
+
+            Button(role: .destructive) {
+                viewModel.deleteAssignment(currentAssignment)
+                dismiss()
+            } label: {
+                Label("Delete Assignment", systemImage: "trash")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+        }
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var monthString: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM"
+        return formatter.string(from: currentAssignment.dueDate)
+    }
+
+    private var dayString: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d"
+        return formatter.string(from: currentAssignment.dueDate)
+    }
+
+    private var formattedFullDate: String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .short
+        return formatter.string(from: currentAssignment.dueDate)
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    private func formatShortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d, h:mm a"
+        return formatter.string(from: date)
+    }
+
+    private var dueDateLabel: String {
+        if currentAssignment.isCompleted { return "Completed" }
+        if currentAssignment.isOverdue { return "Overdue by \(abs(currentAssignment.daysUntilDue)) day\(abs(currentAssignment.daysUntilDue) == 1 ? "" : "s")" }
+        if currentAssignment.isDueToday { return "Due today" }
+        if currentAssignment.daysUntilDue == 1 { return "Due tomorrow" }
+        return "Due in \(currentAssignment.daysUntilDue) days"
+    }
+
+    private var dueDateLabelColor: Color {
+        if currentAssignment.isCompleted { return .green }
+        if currentAssignment.isOverdue { return .red }
+        if currentAssignment.isDueToday { return .orange }
+        return .secondary
+    }
+
+    private var dueDateCardColor: Color {
+        if currentAssignment.isCompleted { return .green }
+        if currentAssignment.isOverdue { return .red }
+        if currentAssignment.isDueToday { return .orange }
+        return .blue
+    }
+
+    private func formatMinutes(_ mins: Int) -> String {
+        if mins < 60 { return "\(mins)m" }
+        let h = mins / 60
+        let m = mins % 60
+        return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+    }
+}
+
+private struct DetailTile: View {
+    let icon: String
+    let label: String
+    let value: String
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: icon)
+                .font(.callout)
+                .foregroundStyle(color)
+
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+}

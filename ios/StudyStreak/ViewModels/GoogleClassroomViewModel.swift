@@ -1,0 +1,658 @@
+import SwiftUI
+import UIKit
+import AuthenticationServices
+
+@Observable
+class GoogleClassroomViewModel {
+    var courses: [GCCourse] = []
+    var courseWork: [String: [GCCourseWork]] = [:]
+    var announcements: [String: [GCAnnouncement]] = [:]
+    var submissions: [String: GCStudentSubmission] = [:]
+    var selectedTab: ClassroomTab = .courses
+
+    var userRole: UserRole = .student
+    var isSignedIn: Bool = false
+    var isLoading: Bool = false
+    var isLoadingWork: [String: Bool] = [:]
+    var errorMessage: String?
+    var expandedCourseId: String?
+    var signInError: String?
+
+    var teachers: [String: [GCTeacher]] = [:]
+    var students: [String: [GCStudent]] = [:]
+    var allStudentSubmissions: [String: [GCStudentSubmission]] = [:]
+    var topics: [String: [GCTopic]] = [:]
+    var courseMaterials: [String: [GCCourseMaterial]] = [:]
+    var studentPerformances: [StudentPerformance] = []
+    var isLoadingStudents: Bool = false
+    var selectedTeacherTab: TeacherTab = .overview
+    var selectedCourseFilter: String? = nil
+    var searchText: String = ""
+    var userProfile: GCUserProfileResponse?
+    var isSigningIn: Bool = false
+    var lastSyncedAt: Date?
+    var isSyncing: Bool = false
+    var selectedCourseForDetail: GCCourse?
+
+    enum ClassroomTab: String, CaseIterable {
+        case upcoming = "Upcoming"
+        case courses = "Courses"
+        case announcements = "News"
+        case grades = "Grades"
+    }
+
+    enum TeacherTab: String, CaseIterable {
+        case overview = "Overview"
+        case struggling = "At Risk"
+        case roster = "Students"
+        case courses = "Courses"
+        case announcements = "News"
+    }
+
+    private let service = GoogleClassroomService.shared
+    private var authSession: ASWebAuthenticationSession?
+    private var contextProvider: PresentationContextProvider?
+
+    init() {
+        isSignedIn = service.isSignedIn
+        userRole = service.savedRole
+        userProfile = service.savedUserProfile
+    }
+
+    func signIn(as role: UserRole) {
+        userRole = role
+        service.saveRole(role)
+        signInError = nil
+
+        guard let authURL = service.buildAuthURL(role: role) else {
+            signInError = "Google Client ID not configured. Add it in project settings."
+            return
+        }
+
+        let scheme = service.callbackURLScheme
+        isSigningIn = true
+
+        let session = ASWebAuthenticationSession(url: authURL, callback: .customScheme(scheme)) { [weak self] callbackURL, error in
+            Task { @MainActor in
+                guard let self else { return }
+                defer { self.isSigningIn = false }
+
+                if let error {
+                    if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                        return
+                    }
+                    self.signInError = "Sign-in failed: \(error.localizedDescription)"
+                    return
+                }
+
+                guard let callbackURL,
+                      let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
+                      let code = components.queryItems?.first(where: { $0.name == "code" })?.value else {
+                    self.signInError = "Failed to get authorization code. Please try again."
+                    return
+                }
+
+                if let errorParam = components.queryItems?.first(where: { $0.name == "error" })?.value {
+                    self.signInError = "Google returned an error: \(errorParam)"
+                    return
+                }
+
+                do {
+                    _ = try await self.service.exchangeCodeForToken(code: code)
+                    self.isSignedIn = true
+                    await self.loadInitialData()
+                } catch {
+                    self.signInError = error.localizedDescription
+                }
+            }
+        }
+
+        session.prefersEphemeralWebBrowserSession = false
+
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let window = scene.windows.first,
+              window.rootViewController != nil else {
+            isSigningIn = false
+            return
+        }
+
+        let provider = PresentationContextProvider(anchor: window)
+        contextProvider = provider
+        authSession = session
+        session.presentationContextProvider = provider
+        session.start()
+    }
+
+    func signOut() {
+        service.signOut()
+        isSignedIn = false
+        courses = []
+        courseWork = [:]
+        announcements = [:]
+        submissions = [:]
+        teachers = [:]
+        students = [:]
+        allStudentSubmissions = [:]
+        studentPerformances = []
+        topics = [:]
+        courseMaterials = [:]
+        expandedCourseId = nil
+        userProfile = nil
+        selectedCourseFilter = nil
+        searchText = ""
+        signInError = nil
+        authSession = nil
+        contextProvider = nil
+    }
+
+    func loadInitialData() async {
+        isSyncing = true
+        defer {
+            isSyncing = false
+            lastSyncedAt = Date()
+        }
+
+        await loadCourses()
+
+        await withTaskGroup(of: Void.self) { group in
+            for course in courses {
+                group.addTask { await self.loadCourseWork(for: course.id) }
+                group.addTask { await self.loadAnnouncements(for: course.id) }
+                group.addTask { await self.loadTeachers(for: course.id) }
+                group.addTask { await self.loadTopics(for: course.id) }
+                group.addTask { await self.loadCourseMaterials(for: course.id) }
+            }
+        }
+
+        let notifService = TeacherPostNotificationService.shared
+        notifService.checkForNewAnnouncements(announcements: announcements, courses: courses)
+        notifService.checkForNewCourseWork(courseWork: courseWork, courses: courses)
+
+        if userRole == .teacher {
+            await loadTeacherData()
+        } else {
+            await loadStudentProfile()
+            await loadAllSubmissionsParallel()
+        }
+    }
+
+    func refreshIfNeeded() async {
+        guard isSignedIn, !isLoading, !isSyncing else { return }
+        if let last = lastSyncedAt, Date().timeIntervalSince(last) < 300 { return }
+        await loadInitialData()
+    }
+
+    var lastSyncedLabel: String? {
+        guard let lastSyncedAt else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: lastSyncedAt, relativeTo: Date())
+    }
+
+    func courseWorkForLinkedSubject(courseId: String) -> [GCCourseWork] {
+        courseWork[courseId] ?? []
+    }
+
+    func announcementsForLinkedSubject(courseId: String) -> [GCAnnouncement] {
+        announcements[courseId] ?? []
+    }
+
+    func upcomingWorkForCourse(_ courseId: String) -> [GCCourseWork] {
+        let now = Date()
+        return (courseWork[courseId] ?? []).filter { work in
+            guard let due = work.dueAsDate, due > now else { return false }
+            let sub = submissions[work.id]
+            return sub == nil || !(sub?.isCompleted ?? false)
+        }.sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+    }
+
+    func courseGradeAverage(for courseId: String) -> Double? {
+        guard let work = courseWork[courseId] else { return nil }
+        var totalGrade: Double = 0
+        var totalMax: Double = 0
+        for item in work {
+            if let sub = submissions[item.id], let grade = sub.assignedGrade {
+                totalGrade += grade
+                totalMax += item.maxPoints ?? 100
+            }
+        }
+        guard totalMax > 0 else { return nil }
+        return (totalGrade / totalMax) * 100
+    }
+
+    func loadTeachers(for courseId: String) async {
+        do {
+            let courseTeachers = try await service.fetchTeachers(courseId: courseId)
+            teachers[courseId] = courseTeachers
+        } catch {
+            teachers[courseId] = []
+        }
+    }
+
+    func loadTopics(for courseId: String) async {
+        do {
+            let courseTopics = try await service.fetchTopics(courseId: courseId)
+            topics[courseId] = courseTopics
+        } catch {
+            topics[courseId] = []
+        }
+    }
+
+    func loadCourseMaterials(for courseId: String) async {
+        do {
+            let materials = try await service.fetchCourseMaterials(courseId: courseId)
+            courseMaterials[courseId] = materials
+        } catch {
+            courseMaterials[courseId] = []
+        }
+    }
+
+    func teacherName(for courseId: String) -> String? {
+        guard let courseTeachers = teachers[courseId], let first = courseTeachers.first else { return nil }
+        return first.profile?.name?.fullName ?? first.profile?.name?.givenName
+    }
+
+    func loadCourses() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            courses = try await service.fetchCourses()
+        } catch {
+            if case GoogleClassroomError.notSignedIn = error {
+                isSignedIn = false
+            } else if case GoogleClassroomError.sessionExpired = error {
+                isSignedIn = false
+                signInError = "Your session expired. Please sign in again."
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadCourseWork(for courseId: String) async {
+        isLoadingWork[courseId] = true
+        defer { isLoadingWork[courseId] = false }
+
+        do {
+            let work = try await service.fetchCourseWork(courseId: courseId)
+            courseWork[courseId] = work
+        } catch {
+            courseWork[courseId] = []
+        }
+    }
+
+    func toggleCourse(_ courseId: String) {
+        if expandedCourseId == courseId {
+            expandedCourseId = nil
+        } else {
+            expandedCourseId = courseId
+            if courseWork[courseId] == nil {
+                Task { await loadCourseWork(for: courseId) }
+            }
+        }
+    }
+
+    func loadAnnouncements(for courseId: String) async {
+        do {
+            let items = try await service.fetchAnnouncements(courseId: courseId)
+            announcements[courseId] = items
+        } catch {
+            announcements[courseId] = []
+        }
+    }
+
+    func loadSubmission(courseId: String, courseWorkId: String) async {
+        do {
+            let subs = try await service.fetchStudentSubmissions(courseId: courseId, courseWorkId: courseWorkId)
+            if let sub = subs.first {
+                submissions[courseWorkId] = sub
+            }
+        } catch {}
+    }
+
+    func loadStudentProfile() async {
+        guard userProfile == nil else { return }
+        do {
+            userProfile = try await service.fetchUserProfile()
+        } catch {}
+    }
+
+    func loadAllSubmissionsParallel() async {
+        var pairs: [(courseId: String, workId: String)] = []
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                pairs.append((courseId: course.id, workId: item.id))
+            }
+        }
+
+        await withTaskGroup(of: (String, GCStudentSubmission?).self) { group in
+            for pair in pairs {
+                group.addTask {
+                    do {
+                        let subs = try await self.service.fetchStudentSubmissions(courseId: pair.courseId, courseWorkId: pair.workId)
+                        return (pair.workId, subs.first)
+                    } catch {
+                        return (pair.workId, nil)
+                    }
+                }
+            }
+
+            for await (workId, sub) in group {
+                if let sub {
+                    submissions[workId] = sub
+                }
+            }
+        }
+    }
+
+    func loadTeacherData() async {
+        isLoadingStudents = true
+        defer { isLoadingStudents = false }
+
+        do {
+            userProfile = try await service.fetchUserProfile()
+        } catch {}
+
+        for course in courses {
+            do {
+                let courseStudents = try await service.fetchStudents(courseId: course.id)
+                students[course.id] = courseStudents
+            } catch {
+                students[course.id] = []
+            }
+
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                do {
+                    let subs = try await service.fetchAllStudentSubmissions(courseId: course.id, courseWorkId: item.id)
+                    let key = "\(course.id)_\(item.id)"
+                    allStudentSubmissions[key] = subs
+                } catch {}
+            }
+        }
+
+        buildStudentPerformances()
+    }
+
+    func buildStudentPerformances() {
+        var performanceMap: [String: StudentPerformance] = [:]
+
+        for course in courses {
+            guard let courseStudents = students[course.id],
+                  let work = courseWork[course.id] else { continue }
+
+            for student in courseStudents {
+                var totalAssignments = 0
+                var submittedCount = 0
+                var gradedCount = 0
+                var totalGradePoints: Double = 0
+                var totalMaxPoints: Double = 0
+                var missingCount = 0
+                var lateCount = 0
+
+                for item in work {
+                    let key = "\(course.id)_\(item.id)"
+                    guard let subs = allStudentSubmissions[key] else { continue }
+
+                    let studentSub = subs.first(where: { $0.userId == student.userId })
+                    totalAssignments += 1
+
+                    if let sub = studentSub {
+                        if sub.isCompleted {
+                            submittedCount += 1
+                        }
+                        if let grade = sub.assignedGrade {
+                            gradedCount += 1
+                            totalGradePoints += grade
+                            totalMaxPoints += item.maxPoints ?? 100
+                        }
+                        if sub.late == true {
+                            lateCount += 1
+                        }
+                        if sub.state == "NEW" || sub.state == "CREATED" {
+                            if let due = item.dueAsDate, due < Date() {
+                                missingCount += 1
+                            }
+                        }
+                    } else {
+                        if let due = item.dueAsDate, due < Date() {
+                            missingCount += 1
+                        }
+                    }
+                }
+
+                let avgGrade: Double? = totalMaxPoints > 0 ? (totalGradePoints / totalMaxPoints) * 100 : nil
+
+                let perf = StudentPerformance(
+                    studentId: student.userId,
+                    name: student.profile?.name?.fullName ?? student.profile?.name?.givenName ?? "Unknown",
+                    email: student.profile?.emailAddress,
+                    photoUrl: student.profile?.photoUrl,
+                    courseName: course.name,
+                    courseId: course.id,
+                    totalAssignments: totalAssignments,
+                    submittedCount: submittedCount,
+                    gradedCount: gradedCount,
+                    averageGrade: avgGrade,
+                    missingCount: missingCount,
+                    lateCount: lateCount
+                )
+
+                performanceMap[perf.id] = perf
+            }
+        }
+
+        studentPerformances = Array(performanceMap.values)
+    }
+
+    var strugglingStudents: [StudentPerformance] {
+        studentPerformances.filter { $0.isStruggling }
+            .sorted { ($0.averageGrade ?? 0) < ($1.averageGrade ?? 0) }
+    }
+
+    var atRiskStudents: [StudentPerformance] {
+        studentPerformances.filter { $0.atRisk }
+            .sorted { ($0.averageGrade ?? 0) < ($1.averageGrade ?? 0) }
+    }
+
+    var filteredPerformances: [StudentPerformance] {
+        var results = studentPerformances
+        if let filter = selectedCourseFilter {
+            results = results.filter { $0.courseId == filter }
+        }
+        if !searchText.isEmpty {
+            results = results.filter {
+                $0.name.localizedStandardContains(searchText) ||
+                ($0.email?.localizedStandardContains(searchText) ?? false)
+            }
+        }
+        return results.sorted { $0.name < $1.name }
+    }
+
+    var totalStudentCount: Int {
+        var uniqueIds = Set<String>()
+        for courseStudents in students.values {
+            for student in courseStudents {
+                uniqueIds.insert(student.userId)
+            }
+        }
+        return uniqueIds.count
+    }
+
+    var allAnnouncements: [(course: GCCourse, announcement: GCAnnouncement)] {
+        var result: [(course: GCCourse, announcement: GCAnnouncement)] = []
+        for course in courses {
+            guard let items = announcements[course.id] else { continue }
+            for item in items {
+                result.append((course: course, announcement: item))
+            }
+        }
+        return result.sorted { a, b in
+            let dateA = parseISO(a.announcement.creationTime)
+            let dateB = parseISO(b.announcement.creationTime)
+            return (dateA ?? .distantPast) > (dateB ?? .distantPast)
+        }
+    }
+
+    var gradedWork: [(course: GCCourse, work: GCCourseWork, submission: GCStudentSubmission)] {
+        var result: [(course: GCCourse, work: GCCourseWork, submission: GCStudentSubmission)] = []
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let sub = submissions[item.id] {
+                    result.append((course: course, work: item, submission: sub))
+                }
+            }
+        }
+        return result
+    }
+
+    var totalAssignments: Int {
+        courseWork.values.reduce(0) { $0 + $1.count }
+    }
+
+    var completedAssignments: Int {
+        submissions.values.filter { $0.isCompleted }.count
+    }
+
+    var overallProgress: Double {
+        guard totalAssignments > 0 else { return 0 }
+        return Double(completedAssignments) / Double(totalAssignments)
+    }
+
+    func upcomingAssignments() -> [(course: GCCourse, work: GCCourseWork)] {
+        var upcoming: [(course: GCCourse, work: GCCourseWork)] = []
+        let now = Date()
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let dueDate = item.dueAsDate, dueDate > now {
+                    let sub = submissions[item.id]
+                    if sub == nil || !(sub?.isCompleted ?? false) {
+                        upcoming.append((course: course, work: item))
+                    }
+                }
+            }
+        }
+        return upcoming.sorted { ($0.work.dueAsDate ?? .distantFuture) < ($1.work.dueAsDate ?? .distantFuture) }
+    }
+
+    func nextDeadlineItem() -> (course: GCCourse, work: GCCourseWork)? {
+        let now = Date()
+        var closest: (course: GCCourse, work: GCCourseWork)?
+        var closestDate: Date = .distantFuture
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let dueDate = item.dueAsDate, dueDate > now, dueDate < closestDate {
+                    let sub = submissions[item.id]
+                    if sub == nil || !(sub?.isCompleted ?? false) {
+                        closest = (course: course, work: item)
+                        closestDate = dueDate
+                    }
+                }
+            }
+        }
+        return closest
+    }
+
+    func overdueAssignments() -> [(course: GCCourse, work: GCCourseWork)] {
+        var overdue: [(course: GCCourse, work: GCCourseWork)] = []
+        let now = Date()
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let dueDate = item.dueAsDate, dueDate < now {
+                    let sub = submissions[item.id]
+                    if sub == nil || !(sub?.isCompleted ?? false) {
+                        overdue.append((course: course, work: item))
+                    }
+                }
+            }
+        }
+        return overdue.sorted { ($0.work.dueAsDate ?? .distantPast) > ($1.work.dueAsDate ?? .distantPast) }
+    }
+
+    func dueTodayAssignments() -> [(course: GCCourse, work: GCCourseWork)] {
+        var result: [(course: GCCourse, work: GCCourseWork)] = []
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let dueDate = item.dueAsDate, Calendar.current.isDateInToday(dueDate) {
+                    result.append((course: course, work: item))
+                }
+            }
+        }
+        return result
+    }
+
+    var recentAnnouncements: [(course: GCCourse, announcement: GCAnnouncement)] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -2, to: Date()) ?? Date()
+        var result: [(course: GCCourse, announcement: GCAnnouncement)] = []
+        for course in courses {
+            guard let items = announcements[course.id] else { continue }
+            for item in items {
+                if let date = parseISO(item.creationTime), date > cutoff {
+                    result.append((course: course, announcement: item))
+                }
+            }
+        }
+        return result
+    }
+
+    var courseAverages: [CourseAverage] {
+        let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
+        var results: [CourseAverage] = []
+        for course in courses {
+            guard let work = courseWork[course.id], !work.isEmpty else { continue }
+            var totalGrade: Double = 0
+            var totalMax: Double = 0
+            var hasGrades = false
+            for item in work {
+                let key = "\(course.id)_\(item.id)"
+                guard let subs = allStudentSubmissions[key] else { continue }
+                for sub in subs {
+                    if let grade = sub.assignedGrade {
+                        totalGrade += grade
+                        totalMax += item.maxPoints ?? 100
+                        hasGrades = true
+                    }
+                }
+            }
+            guard hasGrades, totalMax > 0 else { continue }
+            let avg = (totalGrade / totalMax) * 100
+            let hash = abs(course.id.hashValue)
+            let color = courseColors[hash % courseColors.count]
+            results.append(CourseAverage(courseId: course.id, name: course.name, average: avg, color: color))
+        }
+        return results.sorted { $0.average > $1.average }
+    }
+
+    private func parseISO(_ string: String?) -> Date? {
+        guard let string else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+    }
+}
+
+struct CourseAverage {
+    let courseId: String
+    let name: String
+    let average: Double
+    let color: Color
+}
+
+final class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    let anchor: ASPresentationAnchor
+
+    init(anchor: ASPresentationAnchor) {
+        self.anchor = anchor
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated { anchor }
+    }
+}

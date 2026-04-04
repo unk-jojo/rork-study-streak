@@ -1,0 +1,1959 @@
+import SwiftUI
+
+struct BrightspaceView: View {
+    @State private var viewModel = BrightspaceViewModel()
+    @State private var showCourseDetail: BSMyEnrollment?
+
+    var body: some View {
+        Group {
+            if !viewModel.isSignedIn {
+                signInView
+            } else {
+                connectedView
+            }
+        }
+        .navigationTitle("Brightspace")
+        .navigationBarTitleDisplayMode(.large)
+        .sheet(isPresented: $viewModel.showSetupSheet) {
+            BrightspaceSetupSheet(viewModel: viewModel)
+        }
+        .task {
+            if viewModel.isSignedIn {
+                await viewModel.refreshIfNeeded()
+            }
+        }
+    }
+
+    private var signInView: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                Spacer().frame(height: 40)
+
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.orange.opacity(0.2), .red.opacity(0.15)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 110, height: 110)
+
+                    Image(systemName: "building.columns.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(
+                            LinearGradient(colors: [.orange, .red], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                        .symbolEffect(.pulse, options: .repeating.speed(0.3))
+                }
+
+                VStack(spacing: 10) {
+                    Text("D2L Brightspace")
+                        .font(.title2.bold())
+
+                    Text("Connect your college's Brightspace LMS\nto sync courses, grades, and assignments")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                VStack(spacing: 12) {
+                    featureRow(icon: "book.fill", title: "Course Sync", subtitle: "Import all your enrolled courses")
+                    featureRow(icon: "chart.bar.fill", title: "Live Grades", subtitle: "Track grades across all classes")
+                    featureRow(icon: "doc.text.fill", title: "Assignments", subtitle: "See upcoming deadlines & dropbox items")
+                    featureRow(icon: "folder.fill", title: "Course Content", subtitle: "Browse modules, files, and links")
+                    featureRow(icon: "calendar", title: "Calendar Events", subtitle: "View class schedule and events")
+                    featureRow(icon: "bell.fill", title: "Announcements", subtitle: "Stay updated with course news")
+                }
+                .padding(.horizontal)
+
+                VStack(spacing: 12) {
+                    if !viewModel.isConfigured {
+                        Button {
+                            viewModel.showSetupSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "gear")
+                                Text("Configure Brightspace")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(
+                                LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                            )
+                            .clipShape(.rect(cornerRadius: 14))
+                        }
+                        .padding(.horizontal, 32)
+                    } else {
+                        Button {
+                            viewModel.signIn()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if viewModel.isSigningIn {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.right.circle.fill")
+                                }
+                                Text("Sign In to Brightspace")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(
+                                LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                            )
+                            .clipShape(.rect(cornerRadius: 14))
+                        }
+                        .disabled(viewModel.isSigningIn)
+                        .padding(.horizontal, 32)
+
+                        Button {
+                            viewModel.showSetupSheet = true
+                        } label: {
+                            Text("Change Institution Settings")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if let error = viewModel.signInError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
+
+                Spacer()
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func featureRow(icon: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(.orange)
+                .frame(width: 36, height: 36)
+                .background(Color.orange.opacity(0.12))
+                .clipShape(.rect(cornerRadius: 9))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Connected View
+
+    private var connectedView: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                profileHeader
+
+                if viewModel.isSyncing {
+                    syncingBanner
+                }
+
+                tabBar
+
+                switch viewModel.selectedTab {
+                case .dashboard:
+                    dashboardSection
+                case .courses:
+                    coursesSection
+                case .upcoming:
+                    upcomingSection
+                case .grades:
+                    gradesSection
+                case .calendar:
+                    calendarSection
+                case .news:
+                    newsSection
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 32)
+        }
+        .background(Color(.systemGroupedBackground))
+        .refreshable {
+            await viewModel.loadInitialData()
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        Task { await viewModel.loadInitialData() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        viewModel.showSetupSheet = true
+                    } label: {
+                        Label("Settings", systemImage: "gear")
+                    }
+                    Button(role: .destructive) {
+                        viewModel.signOut()
+                    } label: {
+                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+    }
+
+    // MARK: - Syncing Banner
+
+    private var syncingBanner: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Syncing your courses...")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
+    // MARK: - Profile Header
+
+    private var profileHeader: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    .frame(width: 52, height: 52)
+
+                Text(profileInitials)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(greetingText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(viewModel.userProfile?.displayName ?? "Student")
+                    .font(.headline)
+                if let url = viewModel.institutionURL.isEmpty ? nil : viewModel.institutionURL {
+                    Text(url)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                if let syncLabel = viewModel.lastSyncedLabel {
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 6, height: 6)
+                        Text(syncLabel)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+    }
+
+    private var greetingText: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        if hour < 12 { return "Good morning" }
+        if hour < 17 { return "Good afternoon" }
+        return "Good evening"
+    }
+
+    private var profileInitials: String {
+        let name = viewModel.userProfile?.displayName ?? "S"
+        let parts = name.split(separator: " ")
+        if parts.count >= 2 {
+            return "\(parts[0].prefix(1))\(parts[1].prefix(1))".uppercased()
+        }
+        return String(name.prefix(2)).uppercased()
+    }
+
+    // MARK: - Tab Bar
+
+    private var tabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(BrightspaceViewModel.BrightspaceTab.allCases, id: \.self) { tab in
+                    let isSelected = viewModel.selectedTab == tab
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { viewModel.selectedTab = tab }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tabIcon(for: tab))
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.system(size: 11, weight: .semibold))
+                            if tab == .upcoming && viewModel.totalOverdueCount > 0 {
+                                Text("\(viewModel.totalOverdueCount)")
+                                    .font(.system(size: 8, weight: .heavy))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red)
+                                    .clipShape(Capsule())
+                            } else if tab == .news && viewModel.unreadNewsCount > 0 {
+                                Text("\(viewModel.unreadNewsCount)")
+                                    .font(.system(size: 8, weight: .heavy))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(isSelected ? Color.orange : Color.clear)
+                        .clipShape(.rect(cornerRadius: 10))
+                    }
+                }
+            }
+            .padding(4)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+        }
+        .contentMargins(.horizontal, 0)
+        .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
+    }
+
+    private func tabIcon(for tab: BrightspaceViewModel.BrightspaceTab) -> String {
+        switch tab {
+        case .dashboard: return "square.grid.2x2.fill"
+        case .courses: return "book.fill"
+        case .upcoming: return "clock.fill"
+        case .grades: return "chart.bar.fill"
+        case .calendar: return "calendar"
+        case .news: return "megaphone.fill"
+        }
+    }
+
+    // MARK: - Dashboard
+
+    @ViewBuilder
+    private var dashboardSection: some View {
+        VStack(spacing: 14) {
+            if !viewModel.activeCourses.isEmpty {
+                quickStatsRow
+            }
+
+            if let focus = viewModel.focusNowItem {
+                focusNowCard(folder: focus.folder, courseName: focus.courseName, reason: focus.reason, urgencyLevel: focus.urgencyLevel)
+            } else if let next = viewModel.nextDeadline {
+                nextDeadlineBanner(folder: next.folder, courseName: next.courseName, timeRemaining: next.timeRemaining)
+            }
+
+            if let semGPA = viewModel.estimatedSemesterGPA {
+                semesterGPACard(gpa: semGPA)
+            }
+
+            weeklyTimeline
+
+            let overdue = viewModel.overdueAssignments()
+            if !overdue.isEmpty {
+                overdueSection(overdue)
+            }
+
+            let todayEvents = viewModel.todayEvents
+            if !todayEvents.isEmpty {
+                todayScheduleSection(todayEvents)
+            }
+
+            let upcoming = viewModel.upcomingAssignments()
+            if !upcoming.isEmpty {
+                comingUpSection(upcoming)
+            }
+
+            if let gpa = viewModel.overallGPA {
+                gradeOverviewCard(gpa)
+            }
+
+            let recentNews = viewModel.sortedNewsItems
+            if !recentNews.isEmpty {
+                recentAnnouncementsCard(recentNews)
+            }
+
+            if !viewModel.courseCompletionStats.isEmpty {
+                courseProgressSection
+            }
+        }
+    }
+
+    // MARK: - Focus Now Card
+
+    private func focusNowCard(folder: BSDropboxFolder, courseName: String, reason: String, urgencyLevel: Int) -> some View {
+        let bgGradient: [Color] = urgencyLevel >= 3 ? [.red.opacity(0.12), .red.opacity(0.05)] : urgencyLevel >= 2 ? [.orange.opacity(0.12), .orange.opacity(0.05)] : [.yellow.opacity(0.12), .yellow.opacity(0.05)]
+        let accentColor: Color = urgencyLevel >= 3 ? .red : urgencyLevel >= 2 ? .orange : .yellow
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "target")
+                    .font(.caption.bold())
+                    .foregroundStyle(accentColor)
+                    .symbolEffect(.pulse, options: .repeating.speed(0.5))
+                Text("FOCUS NOW")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(accentColor)
+                    .tracking(0.5)
+                Spacer()
+                Text(reason)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(accentColor.opacity(0.8))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(accentColor.opacity(0.1))
+                    .clipShape(Capsule())
+            }
+
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(folder.name)
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(2)
+                    Text(courseName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if let due = folder.dueAsDate {
+                    let remaining = due.timeIntervalSince(Date())
+                    let hours = Int(remaining / 3600)
+                    VStack(spacing: 2) {
+                        if remaining < 0 {
+                            Text("LATE")
+                                .font(.system(size: 11, weight: .heavy))
+                                .foregroundStyle(.red)
+                        } else if hours < 1 {
+                            Text("\(max(1, Int(remaining / 60)))m")
+                                .font(.title3.bold().monospacedDigit())
+                                .foregroundStyle(accentColor)
+                        } else if hours < 24 {
+                            Text("\(hours)h")
+                                .font(.title3.bold().monospacedDigit())
+                                .foregroundStyle(accentColor)
+                        } else {
+                            Text("\(hours / 24)d")
+                                .font(.title3.bold().monospacedDigit())
+                                .foregroundStyle(accentColor)
+                        }
+                        Text("remaining")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(LinearGradient(colors: bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(accentColor.opacity(0.25), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Semester GPA Card
+
+    private func semesterGPACard(gpa: Double) -> some View {
+        HStack(spacing: 16) {
+            VStack(spacing: 4) {
+                Text(String(format: "%.2f", gpa))
+                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(gpa >= 3.5 ? .green : gpa >= 2.5 ? .orange : .red)
+                Text("Est. GPA")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 90)
+
+            Divider().frame(height: 40)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(viewModel.semesterGradedCourses)")
+                            .font(.subheadline.bold().monospacedDigit())
+                        Text("Graded")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(viewModel.semesterCreditsAttempted)")
+                            .font(.subheadline.bold().monospacedDigit())
+                        Text("Courses")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                let dist = viewModel.gradeLetterDistribution
+                if !dist.isEmpty {
+                    HStack(spacing: 3) {
+                        ForEach(["A", "B", "C", "D", "F"], id: \.self) { letter in
+                            if let count = dist[letter], count > 0 {
+                                Text("\(letter)")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(letterColor(letter))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(letterColor(letter).opacity(0.1))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func letterColor(_ letter: String) -> Color {
+        switch letter {
+        case "A": return .green
+        case "B": return .blue
+        case "C": return .orange
+        case "D": return .red
+        case "F": return .red
+        default: return .secondary
+        }
+    }
+
+    // MARK: - Next Deadline Banner
+
+    private func nextDeadlineBanner(folder: BSDropboxFolder, courseName: String, timeRemaining: String) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.orange.opacity(0.15))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "flame.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                    .symbolEffect(.pulse, options: .repeating.speed(0.5))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Next Deadline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(folder.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(courseName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            VStack(spacing: 2) {
+                Text(timeRemaining)
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.orange.opacity(0.1))
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Color.orange.opacity(0.2), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Weekly Timeline
+
+    private var weeklyTimeline: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                Text("This Week")
+                    .font(.subheadline.bold())
+                Spacer()
+                if viewModel.thisWeekAssignmentCount > 0 {
+                    Text("\(viewModel.thisWeekAssignmentCount) due")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+            }
+
+            HStack(spacing: 0) {
+                ForEach(viewModel.weeklyDeadlineTimeline, id: \.date) { day in
+                    VStack(spacing: 8) {
+                        Text(day.dayLabel)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(day.isToday ? .orange : .secondary)
+
+                        ZStack {
+                            Circle()
+                                .fill(day.isToday ? Color.orange : day.assignments.isEmpty ? Color(.tertiarySystemGroupedBackground) : Color.blue.opacity(0.15))
+                                .frame(width: 34, height: 34)
+
+                            if day.assignments.isEmpty {
+                                Text(day.dayNumber)
+                                    .font(.caption.weight(day.isToday ? .bold : .medium).monospacedDigit())
+                                    .foregroundStyle(day.isToday ? .white : .secondary)
+                            } else {
+                                Text("\(day.assignments.count)")
+                                    .font(.caption.bold().monospacedDigit())
+                                    .foregroundStyle(day.isToday ? .white : .blue)
+                            }
+                        }
+
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(day.assignments.isEmpty ? Color.clear : (day.isToday ? Color.orange : Color.blue.opacity(0.5)))
+                            .frame(width: 4, height: day.assignments.isEmpty ? 0 : min(CGFloat(day.assignments.count) * 6, 18))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Quick Stats
+
+    private var quickStatsRow: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            dashboardMiniStat(
+                icon: "book.fill",
+                value: "\(viewModel.activeCourses.count)",
+                label: "Courses",
+                color: .blue
+            )
+            dashboardMiniStat(
+                icon: "exclamationmark.circle.fill",
+                value: "\(viewModel.dueTodayCount)",
+                label: "Today",
+                color: viewModel.dueTodayCount > 0 ? .red : .green
+            )
+            dashboardMiniStat(
+                icon: "clock.badge.exclamationmark",
+                value: "\(viewModel.thisWeekAssignmentCount)",
+                label: "This Week",
+                color: viewModel.thisWeekAssignmentCount > 0 ? .orange : .green
+            )
+            if let gpa = viewModel.overallGPA {
+                dashboardMiniStat(
+                    icon: "chart.bar.fill",
+                    value: "\(Int(gpa))%",
+                    label: "Average",
+                    color: gpa >= 80 ? .green : gpa >= 60 ? .orange : .red
+                )
+            } else {
+                dashboardMiniStat(
+                    icon: "chart.bar.fill",
+                    value: "—",
+                    label: "Average",
+                    color: .secondary
+                )
+            }
+        }
+    }
+
+    private func dashboardMiniStat(icon: String, value: String, label: String, color: Color) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+                .foregroundStyle(color)
+            Text(value)
+                .font(.title3.bold().monospacedDigit())
+                .foregroundStyle(color == .secondary ? .primary : color)
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
+    // MARK: - Overdue Section
+
+    private func overdueSection(_ overdue: [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                Text("Needs Attention")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.red)
+                Spacer()
+                Text("\(overdue.count)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.red)
+            }
+
+            ForEach(overdue.prefix(3), id: \.folder.id) { item in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.red)
+                        .frame(width: 3, height: 36)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.folder.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(item.enrollment.orgUnit.name)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Text("OVERDUE")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.red.opacity(0.15), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Today's Schedule
+
+    private func todayScheduleSection(_ todayEvents: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.purple)
+                Text("Today's Schedule")
+                    .font(.subheadline.bold())
+                Spacer()
+                Text("\(todayEvents.count)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.purple)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.purple.opacity(0.1))
+                    .clipShape(Capsule())
+            }
+
+            ForEach(todayEvents.prefix(4), id: \.event.id) { item in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.purple.opacity(0.6))
+                        .frame(width: 3, height: 36)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.event.title ?? "Event")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(item.enrollment.orgUnit.name)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let time = item.event.formattedStart {
+                                Text("· \(time)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.purple)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Coming Up
+
+    private func comingUpSection(_ upcoming: [(enrollment: BSMyEnrollment, folder: BSDropboxFolder)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text("Coming Up Next")
+                    .font(.subheadline.bold())
+                Spacer()
+                Text("\(upcoming.count) total")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+
+            ForEach(upcoming.prefix(5), id: \.folder.id) { item in
+                HStack(spacing: 10) {
+                    let urgency = dashboardUrgency(item.folder)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(urgencyColor(urgency))
+                        .frame(width: 3, height: 44)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.folder.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(item.enrollment.orgUnit.name)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let due = item.folder.formattedDueDate {
+                                Text("·")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
+                                Text(due)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(urgencyColor(urgency))
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    if let due = item.folder.dueAsDate {
+                        let remaining = due.timeIntervalSince(Date())
+                        let hours = Int(remaining / 3600)
+                        if hours <= 24 {
+                            Text(hours < 1 ? "<1h" : "\(hours)h")
+                                .font(.system(size: 10, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.08))
+                                .clipShape(Capsule())
+                        } else if hours <= 72 {
+                            Text("\(hours / 24)d")
+                                .font(.system(size: 10, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(.yellow.opacity(0.8))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.yellow.opacity(0.08))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Grade Overview Card
+
+    private func gradeOverviewCard(_ gpa: Double) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                Text("Grade Overview")
+                    .font(.subheadline.bold())
+                Spacer()
+
+                HStack(spacing: 12) {
+                    if let high = viewModel.highestGradeCourse {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 8, weight: .bold))
+                            Text("\(Int(high.grade))%")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        }
+                        .foregroundStyle(.green)
+                    }
+                    if let low = viewModel.lowestGradeCourse {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 8, weight: .bold))
+                            Text("\(Int(low.grade))%")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        }
+                        .foregroundStyle(.red)
+                    }
+                }
+            }
+
+            ForEach(viewModel.activeCourses, id: \.orgUnit.id) { enrollment in
+                if let avg = viewModel.courseGradeAverage(for: enrollment.orgUnit.id) {
+                    HStack(spacing: 10) {
+                        Text(enrollment.orgUnit.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color(.tertiarySystemGroupedBackground))
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(avg >= 80 ? Color.green : avg >= 60 ? Color.orange : Color.red)
+                                    .frame(width: geo.size.width * min(avg / 100, 1.0))
+                            }
+                        }
+                        .frame(width: 80, height: 8)
+
+                        Text("\(Int(avg))%")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(avg >= 80 ? .green : avg >= 60 ? .orange : .red)
+                            .frame(width: 36, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Recent Announcements
+
+    private func recentAnnouncementsCard(_ recentNews: [(enrollment: BSMyEnrollment, news: BSNewsItem)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "megaphone.fill")
+                    .font(.caption)
+                    .foregroundStyle(.teal)
+                Text("Recent Announcements")
+                    .font(.subheadline.bold())
+                Spacer()
+            }
+
+            ForEach(recentNews.prefix(3), id: \.news.id) { item in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let title = item.news.title {
+                            Text(title)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        HStack(spacing: 4) {
+                            Text(item.enrollment.orgUnit.name)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let date = item.news.formattedDate {
+                                Text("· \(date)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    Spacer()
+
+                    let isRecent = isRecentNews(item.news)
+                    if isRecent {
+                        Text("NEW")
+                            .font(.system(size: 7, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.teal)
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Course Progress
+
+    private var courseProgressSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.pie.fill")
+                    .font(.caption)
+                    .foregroundStyle(.indigo)
+                Text("Course Progress")
+                    .font(.subheadline.bold())
+                Spacer()
+            }
+
+            ForEach(viewModel.courseCompletionStats, id: \.enrollment.orgUnit.id) { stat in
+                HStack(spacing: 10) {
+                    Text(stat.enrollment.orgUnit.name)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    let progress = stat.total > 0 ? Double(stat.graded) / Double(stat.total) : 0
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color(.tertiarySystemGroupedBackground))
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.indigo.opacity(0.7))
+                                .frame(width: geo.size.width * min(progress, 1.0))
+                        }
+                    }
+                    .frame(width: 60, height: 6)
+
+                    Text("\(stat.graded)/\(stat.total)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func isRecentNews(_ news: BSNewsItem) -> Bool {
+        let oneDayAgo = Date().addingTimeInterval(-86400)
+        let date = viewModel.parseISO8601(news.createdDate)
+        return (date ?? .distantPast) > oneDayAgo
+    }
+
+    private func dashboardUrgency(_ folder: BSDropboxFolder) -> BSAssignmentUrgency {
+        guard let due = folder.dueAsDate else { return .normal }
+        let hours = Calendar.current.dateComponents([.hour], from: Date(), to: due).hour ?? 0
+        if due < Date() { return .overdue }
+        if hours <= 24 { return .urgent }
+        if hours <= 72 { return .soon }
+        return .normal
+    }
+
+    private func urgencyColor(_ urgency: BSAssignmentUrgency) -> Color {
+        switch urgency {
+        case .overdue: return .red
+        case .urgent: return .orange
+        case .soon: return .yellow
+        case .normal: return .blue.opacity(0.4)
+        }
+    }
+
+    // MARK: - Courses
+
+    @ViewBuilder
+    private var coursesSection: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("Search courses...", text: $viewModel.courseSearchText)
+                    .font(.subheadline)
+                if !viewModel.courseSearchText.isEmpty {
+                    Button {
+                        viewModel.courseSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 12))
+
+            let courses = viewModel.filteredCourses
+            if courses.isEmpty {
+                BSEmptyState(icon: "book", title: viewModel.courseSearchText.isEmpty ? "No Courses" : "No Results", subtitle: viewModel.courseSearchText.isEmpty ? "No active courses found in your Brightspace account." : "No courses match \"\(viewModel.courseSearchText)\"")
+            } else {
+                HStack {
+                    Text("\(courses.count) Active Course\(courses.count == 1 ? "" : "s")")
+                        .font(.subheadline.bold())
+                    Spacer()
+                }
+
+                ForEach(courses, id: \.orgUnit.id) { enrollment in
+                    NavigationLink(value: enrollment.orgUnit.id) {
+                        BSCourseCardView(enrollment: enrollment, viewModel: viewModel)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .navigationDestination(for: Int.self) { orgId in
+            if let enrollment = viewModel.activeCourses.first(where: { $0.orgUnit.id == orgId }) {
+                BSCourseDetailView(enrollment: enrollment, viewModel: viewModel)
+            }
+        }
+    }
+
+    // MARK: - Upcoming
+
+    @ViewBuilder
+    private var upcomingSection: some View {
+        let upcoming = viewModel.upcomingAssignments()
+        let overdue = viewModel.overdueAssignments()
+
+        if upcoming.isEmpty && overdue.isEmpty {
+            BSEmptyState(icon: "checkmark.seal.fill", title: "All Caught Up!", subtitle: "No upcoming or overdue assignments. Enjoy your free time!")
+        } else {
+            VStack(spacing: 14) {
+                upcomingFilterBar
+
+                let filtered = viewModel.filteredUpcomingAssignments()
+                if filtered.isEmpty {
+                    BSEmptyState(icon: "tray", title: "No Matches", subtitle: "No assignments match this filter.")
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: viewModel.upcomingFilter == .overdue ? "exclamationmark.triangle.fill" : "clock.fill")
+                                .font(.caption)
+                                .foregroundStyle(viewModel.upcomingFilter == .overdue ? .red : .orange)
+                            Text("\(filtered.count) Assignment\(filtered.count == 1 ? "" : "s")")
+                                .font(.subheadline.bold())
+                        }
+
+                        ForEach(filtered.prefix(25), id: \.folder.id) { item in
+                            let urgency = assignmentUrgency(item.folder)
+                            BSAssignmentCard(
+                                folder: item.folder,
+                                courseName: item.enrollment.orgUnit.name,
+                                urgency: viewModel.upcomingFilter == .overdue ? .overdue : urgency
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var upcomingFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(BrightspaceViewModel.UpcomingFilter.allCases, id: \.self) { filter in
+                    let isSelected = viewModel.upcomingFilter == filter
+                    let count = filterCount(for: filter)
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { viewModel.upcomingFilter = filter }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(filter.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                            if count > 0 && filter != .all {
+                                Text("\(count)")
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(isSelected ? .orange : .white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(isSelected ? .white.opacity(0.9) : (filter == .overdue ? Color.red : Color.orange))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(isSelected ? Color.orange : Color(.tertiarySystemGroupedBackground))
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+        }
+        .contentMargins(.horizontal, 0)
+        .sensoryFeedback(.selection, trigger: viewModel.upcomingFilter)
+    }
+
+    private func filterCount(for filter: BrightspaceViewModel.UpcomingFilter) -> Int {
+        let cal = Calendar.current
+        let now = Date()
+        switch filter {
+        case .all: return viewModel.upcomingAssignments().count
+        case .dueToday: return viewModel.dueTodayCount
+        case .dueSoon:
+            return viewModel.upcomingAssignments().filter {
+                guard let due = $0.folder.dueAsDate else { return false }
+                let hours = cal.dateComponents([.hour], from: now, to: due).hour ?? 0
+                return hours <= 48
+            }.count
+        case .thisWeek: return viewModel.thisWeekAssignmentCount
+        case .overdue: return viewModel.totalOverdueCount
+        }
+    }
+
+    // MARK: - Grades
+
+    @ViewBuilder
+    private var gradesSection: some View {
+        let coursesWithGrades = viewModel.activeCourses.filter { !viewModel.gradesForCourse($0.orgUnit.id).isEmpty }
+
+        if coursesWithGrades.isEmpty {
+            BSEmptyState(icon: "chart.bar", title: "No Grades Yet", subtitle: "Grades will appear here once they're posted.")
+        } else {
+            VStack(spacing: 12) {
+                if let gpa = viewModel.overallGPA {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .stroke(Color(.tertiarySystemGroupedBackground), lineWidth: 8)
+                            Circle()
+                                .trim(from: 0, to: gpa / 100)
+                                .stroke(gpa >= 80 ? Color.green : gpa >= 60 ? Color.orange : Color.red, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            VStack(spacing: 0) {
+                                Text("\(Int(gpa))%")
+                                    .font(.title3.bold().monospacedDigit())
+                                Text("overall")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: 80, height: 80)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Overall Average")
+                                .font(.headline)
+                            Text("\(coursesWithGrades.count) courses with grades")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("\(viewModel.totalGradedItems) graded items")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+
+                            HStack(spacing: 12) {
+                                if let high = viewModel.highestGradeCourse {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.up.circle.fill")
+                                            .font(.system(size: 10))
+                                        Text("\(Int(high.grade))%")
+                                            .font(.caption.weight(.bold).monospacedDigit())
+                                    }
+                                    .foregroundStyle(.green)
+                                }
+                                if let low = viewModel.lowestGradeCourse {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .font(.system(size: 10))
+                                        Text("\(Int(low.grade))%")
+                                            .font(.caption.weight(.bold).monospacedDigit())
+                                    }
+                                    .foregroundStyle(.red)
+                                }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(.rect(cornerRadius: 16))
+                }
+
+                ForEach(coursesWithGrades, id: \.orgUnit.id) { enrollment in
+                    BSCourseGradeCard(enrollment: enrollment, viewModel: viewModel)
+                }
+            }
+        }
+    }
+
+    // MARK: - Calendar
+
+    @ViewBuilder
+    private var calendarSection: some View {
+        let events = viewModel.upcomingCalendarEvents
+        let todayEvents = viewModel.todayEvents
+
+        if events.isEmpty && todayEvents.isEmpty {
+            BSEmptyState(icon: "calendar", title: "No Events", subtitle: "Calendar events will appear here when available.")
+        } else {
+            VStack(spacing: 14) {
+                if !todayEvents.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sun.max.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text("Today")
+                                .font(.subheadline.bold())
+                            Spacer()
+                            Text("\(todayEvents.count) event\(todayEvents.count == 1 ? "" : "s")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        ForEach(todayEvents, id: \.event.id) { item in
+                            BSCalendarEventCard(event: item.event, courseName: item.enrollment.orgUnit.name, accentColor: .orange)
+                        }
+                    }
+                }
+
+                let futureEvents = events.filter { !Calendar.current.isDateInToday($0.event.startAsDate ?? .distantPast) }
+
+                if !futureEvents.isEmpty {
+                    let grouped = groupEventsByDate(futureEvents)
+
+                    ForEach(grouped, id: \.date) { group in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "calendar")
+                                    .font(.caption)
+                                    .foregroundStyle(.purple)
+                                Text(group.label)
+                                    .font(.subheadline.bold())
+                                Spacer()
+                            }
+
+                            ForEach(group.events, id: \.event.id) { item in
+                                BSCalendarEventCard(event: item.event, courseName: item.enrollment.orgUnit.name, accentColor: .purple)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private struct DateGroup {
+        let date: Date
+        let label: String
+        let events: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)]
+    }
+
+    private func groupEventsByDate(_ events: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)]) -> [DateGroup] {
+        let cal = Calendar.current
+        var dict: [Date: [(enrollment: BSMyEnrollment, event: BSCalendarEvent)]] = [:]
+
+        for item in events {
+            guard let date = item.event.startAsDate else { continue }
+            let day = cal.startOfDay(for: date)
+            dict[day, default: []].append(item)
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE, MMM d"
+
+        return dict.keys.sorted().prefix(14).map { day in
+            let label: String
+            if cal.isDateInTomorrow(day) {
+                label = "Tomorrow"
+            } else {
+                label = formatter.string(from: day)
+            }
+            return DateGroup(date: day, label: label, events: dict[day] ?? [])
+        }
+    }
+
+    // MARK: - News
+
+    @ViewBuilder
+    private var newsSection: some View {
+        let allNews = viewModel.sortedNewsItems
+
+        if allNews.isEmpty {
+            BSEmptyState(icon: "megaphone", title: "No Announcements", subtitle: "Course news will appear here.")
+        } else {
+            VStack(spacing: 10) {
+                ForEach(allNews.prefix(30), id: \.news.id) { item in
+                    BSNewsCard(news: item.news, courseName: item.enrollment.orgUnit.name, isRecent: isRecentNews(item.news))
+                }
+            }
+        }
+    }
+
+    private func assignmentUrgency(_ folder: BSDropboxFolder) -> BSAssignmentUrgency {
+        guard let due = folder.dueAsDate else { return .normal }
+        let hours = Calendar.current.dateComponents([.hour], from: Date(), to: due).hour ?? 0
+        if due < Date() { return .overdue }
+        if hours <= 24 { return .urgent }
+        if hours <= 72 { return .soon }
+        return .normal
+    }
+}
+
+// MARK: - Subviews
+
+private struct BSCourseCardView: View {
+    let enrollment: BSMyEnrollment
+    let viewModel: BrightspaceViewModel
+
+    private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
+
+    private var courseColor: Color {
+        let hash = abs(enrollment.orgUnit.id.hashValue)
+        return courseColors[hash % courseColors.count]
+    }
+
+    private var gradeAvg: Double? {
+        viewModel.courseGradeAverage(for: enrollment.orgUnit.id)
+    }
+
+    private var upcomingCount: Int {
+        viewModel.upcomingAssignmentsForCourse(enrollment.orgUnit.id).count
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(courseColor.gradient)
+                    .frame(width: 48, height: 48)
+                    .overlay {
+                        Text(String(enrollment.orgUnit.name.prefix(2)).uppercased())
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                    }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(enrollment.orgUnit.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    if let code = enrollment.orgUnit.code, !code.isEmpty {
+                        Text(code)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                if let avg = gradeAvg {
+                    VStack(spacing: 2) {
+                        Text("\(Int(avg))%")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(avg >= 80 ? .green : avg >= 60 ? .orange : .red)
+                        Text("Grade")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background((avg >= 80 ? Color.green : avg >= 60 ? Color.orange : Color.red).opacity(0.1))
+                    .clipShape(.rect(cornerRadius: 10))
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+
+            HStack(spacing: 0) {
+                BSCourseMiniStat(
+                    value: "\(viewModel.assignmentsForCourse(enrollment.orgUnit.id).count)",
+                    label: "Assignments"
+                )
+                BSCourseMiniStat(
+                    value: "\(upcomingCount)",
+                    label: "Upcoming"
+                )
+                BSCourseMiniStat(
+                    value: "\(viewModel.gradesForCourse(enrollment.orgUnit.id).count)",
+                    label: "Graded"
+                )
+                BSCourseMiniStat(
+                    value: "\(viewModel.contentForCourse(enrollment.orgUnit.id).count)",
+                    label: "Modules"
+                )
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+    }
+}
+
+private struct BSCourseMiniStat: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+nonisolated enum BSAssignmentUrgency: Sendable {
+    case overdue, urgent, soon, normal
+}
+
+private struct BSAssignmentCard: View {
+    let folder: BSDropboxFolder
+    let courseName: String
+    let urgency: BSAssignmentUrgency
+
+    private var urgencyColor: Color {
+        switch urgency {
+        case .overdue: return .red
+        case .urgent: return .orange
+        case .soon: return .yellow
+        case .normal: return .blue.opacity(0.4)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(urgencyColor)
+                .frame(width: 4)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(folder.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Label(courseName, systemImage: "book.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if let due = folder.formattedDueDate {
+                    Label(due, systemImage: "calendar")
+                        .font(.caption)
+                        .foregroundStyle(urgency == .overdue ? .red : urgency == .urgent ? .orange : .secondary)
+                }
+
+                if let instructions = folder.instructions?.text, !instructions.isEmpty {
+                    Text(instructions)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer()
+
+            VStack(spacing: 4) {
+                if urgency == .overdue {
+                    Text("OVERDUE")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.red.opacity(0.08))
+                        .clipShape(Capsule())
+                } else if urgency == .urgent {
+                    Text("DUE SOON")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+
+                if let due = folder.dueAsDate, urgency != .overdue {
+                    let remaining = due.timeIntervalSince(Date())
+                    let hours = Int(remaining / 3600)
+                    if hours > 0 && hours <= 72 {
+                        Text(hours < 24 ? "\(hours)h" : "\(hours / 24)d \(hours % 24)h")
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+}
+
+private struct BSCourseGradeCard: View {
+    let enrollment: BSMyEnrollment
+    let viewModel: BrightspaceViewModel
+
+    private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
+
+    private var courseColor: Color {
+        let hash = abs(enrollment.orgUnit.id.hashValue)
+        return courseColors[hash % courseColors.count]
+    }
+
+    private var grades: [BSGradeValue] {
+        viewModel.gradesForCourse(enrollment.orgUnit.id)
+    }
+
+    private var avg: Double? {
+        viewModel.courseGradeAverage(for: enrollment.orgUnit.id)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(courseColor.gradient)
+                    .frame(width: 36, height: 36)
+                    .overlay {
+                        Text(String(enrollment.orgUnit.name.prefix(2)).uppercased())
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(enrollment.orgUnit.name)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if let code = enrollment.orgUnit.code, !code.isEmpty {
+                        Text(code)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if let avg {
+                    VStack(spacing: 1) {
+                        Text("\(Int(avg))%")
+                            .font(.title3.bold())
+                            .foregroundStyle(avg >= 80 ? .green : avg >= 60 ? .orange : .red)
+                        Text("avg")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            ForEach(grades.filter { $0.pointsNumerator != nil }) { grade in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(grade.gradeObjectName ?? "Grade Item")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        if let displayed = grade.displayedGrade, !displayed.isEmpty {
+                            Text(displayed)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    if let num = grade.pointsNumerator, let den = grade.pointsDenominator {
+                        HStack(spacing: 4) {
+                            Text("\(Int(num))/\(Int(den))")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                            if let pct = grade.percentage {
+                                Text("\(Int(pct))%")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(pct >= 80 ? .green : pct >= 60 ? .orange : .red)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background((pct >= 80 ? Color.green : pct >= 60 ? Color.orange : Color.red).opacity(0.1))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+
+                if grade.id != grades.filter({ $0.pointsNumerator != nil }).last?.id {
+                    Divider()
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+    }
+}
+
+private struct BSCalendarEventCard: View {
+    let event: BSCalendarEvent
+    let courseName: String
+    let accentColor: Color
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(accentColor.opacity(0.7))
+                .frame(width: 4, height: 44)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(event.title ?? "Event")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Label(courseName, systemImage: "book.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if let time = event.formattedStart {
+                    Label(time, systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(accentColor)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+}
+
+private struct BSNewsCard: View {
+    let news: BSNewsItem
+    let courseName: String
+    var isRecent: Bool = false
+    @State private var isExpanded: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "megaphone.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+
+                Text(courseName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if isRecent {
+                    Text("NEW")
+                        .font(.system(size: 7, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.teal)
+                        .clipShape(Capsule())
+                }
+
+                if let date = news.formattedDate {
+                    Text(date)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let title = news.title, !title.isEmpty {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(isExpanded ? nil : 2)
+            }
+
+            if let body = news.body?.text, !body.isEmpty {
+                Text(body)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(isExpanded ? nil : 3)
+
+                if body.count > 150 {
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { isExpanded.toggle() }
+                    } label: {
+                        Text(isExpanded ? "Show Less" : "Read More")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+}
+
+private struct BSEmptyState: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.headline)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 40)
+    }
+}
+
+struct BrightspaceSetupSheet: View {
+    @Bindable var viewModel: BrightspaceViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.orange.opacity(0.12))
+                                .frame(width: 64, height: 64)
+                            Image(systemName: "building.columns.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.orange)
+                        }
+
+                        Text("Brightspace Setup")
+                            .font(.headline)
+
+                        Text("Enter your college's Brightspace details to connect.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .listRowBackground(Color.clear)
+
+                Section {
+                    TextField("mycollege.brightspace.com", text: $viewModel.institutionURL)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("Institution URL")
+                } footer: {
+                    Text("The URL you use to access Brightspace (e.g. mycollege.brightspace.com)")
+                }
+
+                Section {
+                    TextField("Client ID from Brightspace admin", text: $viewModel.clientId)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("OAuth2 Client ID")
+                } footer: {
+                    Text("Ask your college's IT department or Brightspace admin for the OAuth2 Client ID. They need to register an app with redirect URI: studystreak://brightspace/callback")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("How to get Client ID", systemImage: "questionmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            setupStep(number: 1, text: "Contact your college's IT/LMS admin")
+                            setupStep(number: 2, text: "Request an OAuth2 app registration")
+                            setupStep(number: 3, text: "Provide redirect URI: studystreak://brightspace/callback")
+                            setupStep(number: 4, text: "They'll give you a Client ID to enter above")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("Setup")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        viewModel.saveConfiguration()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func setupStep(number: Int, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(number)")
+                .font(.caption2.bold())
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.orange)
+                .clipShape(Circle())
+
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}

@@ -1,0 +1,549 @@
+import SwiftUI
+import UIKit
+import MusicKit
+
+nonisolated enum MusicSearchSource: String, CaseIterable, Sendable {
+    case curated = "Curated"
+    case appleMusic = "Apple Music"
+    case spotify = "Spotify"
+}
+
+@Observable
+class MusicViewModel {
+    var isAppleMusicAuthorized: Bool = false
+    var isSpotifyConnected: Bool = false
+    var selectedCategory: PlaylistCategory?
+    var authorizationStatus: MusicAuthorization.Status = .notDetermined
+    var hasAppleMusicSubscription: Bool = false
+    var searchText: String = ""
+    var favoriteIDs: Set<UUID> = []
+    var showFavoritesOnly: Bool = false
+    var nowPlayingPlaylist: StudyPlaylist?
+    var preferredService: MusicServiceType = .appleMusic
+    var recentlyPlayedIDs: [UUID] = []
+
+    var searchSource: MusicSearchSource = .curated
+    var isPlayingMusic: Bool = false
+    var currentTrackTitle: String = ""
+    var currentArtistName: String = ""
+    var currentArtworkURL: String?
+    var currentAlbumName: String = ""
+    var spotifyPlaylists: [SpotifyPlaylistResult] = []
+    var isLoadingSpotifyPlaylists: Bool = false
+
+    var showNowPlayingSheet: Bool = false
+    var appleMusicPlaylistTracks: [MusicTrackResult] = []
+    var isLoadingPlaylistTracks: Bool = false
+    var selectedAppleMusicPlaylist: MusicPlaylistResult?
+    var libraryPlaylistTracks: [MusicTrackResult] = []
+    var isLoadingLibraryPlaylistTracks: Bool = false
+    var libraryBrowseSection: LibraryBrowseSection = .playlists
+    var artistTopSongs: [MusicTrackResult] = []
+    var isLoadingArtistSongs: Bool = false
+    var selectedArtist: AppleMusicLibraryArtist?
+    var showAllLibraryPlaylists: Bool = false
+    var showAllLibraryAlbums: Bool = false
+    var showAllLibrarySongs: Bool = false
+    var showAllLibraryArtists: Bool = false
+
+    var sleepTimerMinutes: Int? = nil
+    var sleepTimerRemaining: TimeInterval = 0
+    var isSleepTimerActive: Bool = false
+    var volumeLevel: Float = 0.8
+
+    nonisolated enum LibraryBrowseSection: String, CaseIterable, Sendable {
+        case playlists = "Playlists"
+        case albums = "Albums"
+        case songs = "Songs"
+        case artists = "Artists"
+    }
+
+    let musicService = MusicService()
+    let spotifyPreviewPlayer = SpotifyPreviewPlayer()
+
+    private let spotifyConnectedKey = "spotify_connected"
+    private let favoritesKey = "music_favorite_ids"
+    private let recentKey = "music_recent_ids"
+    private let preferredServiceKey = "music_preferred_service"
+    private let database = DatabaseService.shared
+    private var sleepTimer: Timer?
+
+    var formattedSleepTimer: String {
+        guard sleepTimerRemaining > 0 else { return "" }
+        let mins = Int(sleepTimerRemaining) / 60
+        let secs = Int(sleepTimerRemaining) % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+
+    static let sleepTimerOptions: [Int] = [5, 10, 15, 30, 45, 60]
+
+    var isAppleMusicSource: Bool {
+        spotifyPreviewPlayer.currentTrackID == nil && isPlayingMusic
+    }
+
+    var filteredPlaylists: [StudyPlaylist] {
+        var playlists = StudyPlaylist.curated.map { playlist in
+            var p = playlist
+            p.isFavorite = favoriteIDs.contains(playlist.id)
+            return p
+        }
+
+        if showFavoritesOnly {
+            playlists = playlists.filter { favoriteIDs.contains($0.id) }
+        }
+
+        if let category = selectedCategory {
+            playlists = playlists.filter { $0.category == category }
+        }
+
+        if !searchText.isEmpty && searchSource == .curated {
+            playlists = playlists.filter {
+                $0.name.localizedStandardContains(searchText) ||
+                $0.description.localizedStandardContains(searchText) ||
+                $0.category.rawValue.localizedStandardContains(searchText)
+            }
+        }
+
+        return playlists
+    }
+
+    var recentlyPlayed: [StudyPlaylist] {
+        recentlyPlayedIDs.compactMap { id in
+            StudyPlaylist.curated.first { $0.id == id }
+        }
+    }
+
+    var featuredPlaylist: StudyPlaylist? {
+        StudyPlaylist.curated.randomElement()
+    }
+
+    var hasAnyConnection: Bool {
+        isAppleMusicAuthorized || isSpotifyConnected
+    }
+
+    var formattedCurrentTime: String {
+        formatTime(musicService.currentPlaybackTime)
+    }
+
+    var formattedTotalDuration: String {
+        formatTime(musicService.currentTrackDuration)
+    }
+
+    init() {
+        isSpotifyConnected = database.getBool(forKey: spotifyConnectedKey)
+        authorizationStatus = MusicAuthorization.currentStatus
+        isAppleMusicAuthorized = authorizationStatus == .authorized
+
+        if let savedFavorites = database.getStringArray(forKey: favoritesKey) {
+            favoriteIDs = Set(savedFavorites.compactMap { UUID(uuidString: $0) })
+        }
+
+        if let savedRecent = database.getStringArray(forKey: recentKey) {
+            recentlyPlayedIDs = savedRecent.compactMap { UUID(uuidString: $0) }
+        }
+
+        if let savedService = database.getString(forKey: preferredServiceKey),
+           let service = MusicServiceType(rawValue: savedService) {
+            preferredService = service
+        }
+    }
+
+    func performSearch() async {
+        switch searchSource {
+        case .curated:
+            break
+        case .appleMusic:
+            await musicService.searchAppleMusic(query: searchText)
+        case .spotify:
+            await musicService.searchSpotify(query: searchText)
+        }
+    }
+
+    func loadSpotifyPlaylists() async {
+        guard musicService.hasSpotifyCredentials else { return }
+        isLoadingSpotifyPlaylists = true
+        spotifyPlaylists = await musicService.fetchSpotifyStudyPlaylists()
+        isLoadingSpotifyPlaylists = false
+        if !spotifyPlaylists.isEmpty {
+            isSpotifyConnected = true
+            database.setBool(true, forKey: spotifyConnectedKey)
+        }
+    }
+
+    func loadAppleMusicRecommendations() async {
+        guard isAppleMusicAuthorized else { return }
+        await musicService.fetchAppleMusicRecommendations()
+    }
+
+    func loadAppleMusicLibrary() async {
+        guard isAppleMusicAuthorized else { return }
+        async let playlists: () = musicService.fetchLibraryPlaylists()
+        async let recent: () = musicService.fetchLibraryRecentlyPlayed()
+        async let albums: () = musicService.fetchLibraryRecentlyAdded()
+        async let songs: () = musicService.fetchLibrarySongs()
+        async let artists: () = musicService.fetchLibraryArtists()
+        _ = await (playlists, recent, albums, songs, artists)
+    }
+
+    func playAllLibrarySongs(shuffle: Bool) async {
+        spotifyPreviewPlayer.stop()
+        currentTrackTitle = shuffle ? "Shuffled Library" : "Library"
+        currentArtistName = "All Songs"
+        currentArtworkURL = nil
+        currentAlbumName = ""
+        isPlayingMusic = true
+        await musicService.playAllLibrarySongs(shuffle: shuffle)
+        syncFromAppleMusicPlayer()
+    }
+
+    func loadArtistTopSongs(_ artist: AppleMusicLibraryArtist) async {
+        isLoadingArtistSongs = true
+        selectedArtist = artist
+        artistTopSongs = await musicService.fetchArtistTopSongs(id: artist.id)
+        isLoadingArtistSongs = false
+    }
+
+    func loadLibraryPlaylistTracks(_ playlist: AppleMusicLibraryPlaylist) async {
+        isLoadingLibraryPlaylistTracks = true
+        libraryPlaylistTracks = await musicService.fetchLibraryPlaylistTracks(id: playlist.id)
+        isLoadingLibraryPlaylistTracks = false
+    }
+
+    func playLibraryPlaylist(_ playlist: AppleMusicLibraryPlaylist) async {
+        spotifyPreviewPlayer.stop()
+        currentTrackTitle = playlist.name
+        currentArtistName = playlist.curatorName
+        currentArtworkURL = playlist.artworkURL
+        currentAlbumName = ""
+        isPlayingMusic = true
+        await musicService.playLibraryPlaylist(id: playlist.id)
+        syncFromAppleMusicPlayer()
+    }
+
+    func playLibraryAlbum(_ album: AppleMusicLibraryAlbum) async {
+        spotifyPreviewPlayer.stop()
+        currentTrackTitle = album.title
+        currentArtistName = album.artistName
+        currentArtworkURL = album.artworkURL
+        currentAlbumName = album.title
+        isPlayingMusic = true
+        await musicService.playAlbum(id: album.id)
+        syncFromAppleMusicPlayer()
+    }
+
+    func loadAppleMusicPlaylistTracks(_ playlist: MusicPlaylistResult) async {
+        isLoadingPlaylistTracks = true
+        selectedAppleMusicPlaylist = playlist
+        appleMusicPlaylistTracks = await musicService.fetchAppleMusicPlaylistTracks(id: playlist.id)
+        isLoadingPlaylistTracks = false
+    }
+
+    func playAppleMusicPlaylist(_ playlist: MusicPlaylistResult) async {
+        spotifyPreviewPlayer.stop()
+        currentTrackTitle = playlist.name
+        currentArtistName = playlist.curatorName
+        currentArtworkURL = playlist.artworkURL
+        currentAlbumName = ""
+        isPlayingMusic = true
+
+        await musicService.playAppleMusicPlaylist(id: playlist.id)
+        syncFromAppleMusicPlayer()
+    }
+
+    func playAppleMusicTrack(_ track: MusicTrackResult) async {
+        guard let appleMusicID = track.appleMusicID else { return }
+
+        spotifyPreviewPlayer.stop()
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL
+        currentAlbumName = track.albumName
+
+        if track.isLibraryItem {
+            await musicService.playLibrarySong(id: appleMusicID)
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        } else {
+            do {
+                let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(appleMusicID))
+                let response = try await request.response()
+                guard let song = response.items.first else {
+                    await musicService.playLibrarySong(id: appleMusicID)
+                    isPlayingMusic = true
+                    syncFromAppleMusicPlayer()
+                    return
+                }
+
+                let player = ApplicationMusicPlayer.shared
+                player.queue = [song]
+                try await player.play()
+                isPlayingMusic = true
+                musicService.startProgressTracking()
+            } catch {
+                await musicService.playLibrarySong(id: appleMusicID)
+                isPlayingMusic = true
+                syncFromAppleMusicPlayer()
+            }
+        }
+    }
+
+    func playSpotifyPreview(_ track: SpotifyTrackResult) {
+        if let previewURL = track.previewURL {
+            ApplicationMusicPlayer.shared.pause()
+            musicService.stopProgressTracking()
+            currentTrackTitle = track.title
+            currentArtistName = track.artist
+            currentArtworkURL = track.artworkURL
+            currentAlbumName = track.albumName
+            isPlayingMusic = true
+            spotifyPreviewPlayer.play(trackID: track.id, previewURL: previewURL)
+        } else {
+            openSpotifyTrack(track)
+        }
+    }
+
+    func openSpotifyTrack(_ track: SpotifyTrackResult) {
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL
+
+        let spotifyAppURI = track.spotifyURI
+        if let appURL = URL(string: spotifyAppURI), UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let webURL = track.externalURL, let url = URL(string: webURL) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    func openSpotifyPlaylist(_ playlist: SpotifyPlaylistResult) {
+        guard let urlString = playlist.externalURL else { return }
+        let spotifyAppURL = urlString.replacingOccurrences(of: "https://open.spotify.com/", with: "spotify://")
+        if let appURL = URL(string: spotifyAppURL), UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let url = URL(string: urlString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    func togglePlayPause() {
+        if spotifyPreviewPlayer.isPlaying || spotifyPreviewPlayer.currentTrackID != nil {
+            spotifyPreviewPlayer.togglePlayPause()
+            isPlayingMusic = spotifyPreviewPlayer.isPlaying
+            return
+        }
+
+        let player = ApplicationMusicPlayer.shared
+        if isPlayingMusic {
+            player.pause()
+            isPlayingMusic = false
+            musicService.stopProgressTracking()
+        } else {
+            Task {
+                try? await player.play()
+                isPlayingMusic = true
+                musicService.startProgressTracking()
+            }
+        }
+    }
+
+    func stopPlayback() {
+        spotifyPreviewPlayer.stop()
+        ApplicationMusicPlayer.shared.pause()
+        musicService.stopProgressTracking()
+        isPlayingMusic = false
+        currentTrackTitle = ""
+        currentArtistName = ""
+        currentArtworkURL = nil
+        currentAlbumName = ""
+    }
+
+    func skipForward() {
+        Task {
+            try? await ApplicationMusicPlayer.shared.skipToNextEntry()
+            try? await Task.sleep(for: .milliseconds(300))
+            syncFromAppleMusicPlayer()
+        }
+    }
+
+    func skipBackward() {
+        let player = ApplicationMusicPlayer.shared
+        if player.playbackTime > 3 {
+            player.playbackTime = 0
+        } else {
+            Task {
+                try? await player.skipToPreviousEntry()
+                try? await Task.sleep(for: .milliseconds(300))
+                syncFromAppleMusicPlayer()
+            }
+        }
+    }
+
+    func seekTo(_ progress: Double) {
+        musicService.seekTo(progress: progress)
+    }
+
+    func toggleShuffle() {
+        musicService.toggleShuffle()
+    }
+
+    func toggleRepeat() {
+        musicService.toggleRepeat()
+    }
+
+    func requestAppleMusicAccess() async {
+        let status = await MusicAuthorization.request()
+        authorizationStatus = status
+        isAppleMusicAuthorized = status == .authorized
+        if status == .authorized {
+            preferredService = .appleMusic
+            savePrefService()
+            await checkSubscription()
+            await loadAppleMusicRecommendations()
+        }
+    }
+
+    func checkSubscription() async {
+        do {
+            let subscription = try await MusicSubscription.current
+            hasAppleMusicSubscription = subscription.canPlayCatalogContent
+        } catch {
+            hasAppleMusicSubscription = false
+        }
+    }
+
+    func toggleFavorite(_ playlist: StudyPlaylist) {
+        if favoriteIDs.contains(playlist.id) {
+            favoriteIDs.remove(playlist.id)
+        } else {
+            favoriteIDs.insert(playlist.id)
+        }
+        saveFavorites()
+    }
+
+    func isFavorite(_ playlist: StudyPlaylist) -> Bool {
+        favoriteIDs.contains(playlist.id)
+    }
+
+    func playPlaylist(_ playlist: StudyPlaylist) {
+        nowPlayingPlaylist = playlist
+        addToRecent(playlist)
+
+        if preferredService == .appleMusic && isAppleMusicAuthorized {
+            openInAppleMusic(playlist)
+        } else if preferredService == .spotify && isSpotifyConnected {
+            openInSpotify(playlist)
+        } else if isAppleMusicAuthorized {
+            openInAppleMusic(playlist)
+        } else if isSpotifyConnected {
+            openInSpotify(playlist)
+        }
+    }
+
+    func openInAppleMusic(_ playlist: StudyPlaylist) {
+        guard let urlString = playlist.appleMusicURL,
+              let url = URL(string: urlString) else { return }
+        addToRecent(playlist)
+        nowPlayingPlaylist = playlist
+        UIApplication.shared.open(url)
+    }
+
+    func openInSpotify(_ playlist: StudyPlaylist) {
+        guard let urlString = playlist.spotifyURL,
+              let url = URL(string: urlString) else { return }
+        addToRecent(playlist)
+        nowPlayingPlaylist = playlist
+
+        let spotifyAppURL = urlString.replacingOccurrences(of: "https://open.spotify.com/", with: "spotify://")
+        if let appURL = URL(string: spotifyAppURL), UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    func connectSpotify() {
+        isSpotifyConnected = true
+        database.setBool(true, forKey: spotifyConnectedKey)
+        preferredService = .spotify
+        savePrefService()
+    }
+
+    func disconnectSpotify() {
+        isSpotifyConnected = false
+        database.setBool(false, forKey: spotifyConnectedKey)
+        if preferredService == .spotify {
+            preferredService = .appleMusic
+            savePrefService()
+        }
+    }
+
+    func setPreferredService(_ service: MusicServiceType) {
+        preferredService = service
+        savePrefService()
+    }
+
+    private func syncFromAppleMusicPlayer() {
+        musicService.syncQueueState()
+        if let title = musicService.currentEntryTitle {
+            currentTrackTitle = title
+        }
+        if let artist = musicService.currentEntryArtist {
+            currentArtistName = artist
+        }
+        if let artwork = musicService.currentEntryArtworkURL {
+            currentArtworkURL = artwork
+        }
+        if let album = musicService.currentEntryAlbum {
+            currentAlbumName = album
+        }
+    }
+
+    private func addToRecent(_ playlist: StudyPlaylist) {
+        recentlyPlayedIDs.removeAll { $0 == playlist.id }
+        recentlyPlayedIDs.insert(playlist.id, at: 0)
+        if recentlyPlayedIDs.count > 6 {
+            recentlyPlayedIDs = Array(recentlyPlayedIDs.prefix(6))
+        }
+        database.setStringArray(recentlyPlayedIDs.map(\.uuidString), forKey: recentKey)
+    }
+
+    private func saveFavorites() {
+        database.setStringArray(favoriteIDs.map(\.uuidString), forKey: favoritesKey)
+    }
+
+    func startSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        sleepTimerMinutes = minutes
+        sleepTimerRemaining = TimeInterval(minutes * 60)
+        isSleepTimerActive = true
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.sleepTimerRemaining -= 1
+                if self.sleepTimerRemaining <= 0 {
+                    self.stopPlayback()
+                    self.cancelSleepTimer()
+                }
+            }
+        }
+    }
+
+    func cancelSleepTimer() {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        sleepTimerMinutes = nil
+        sleepTimerRemaining = 0
+        isSleepTimerActive = false
+    }
+
+    private func savePrefService() {
+        database.setString(preferredService.rawValue, forKey: preferredServiceKey)
+    }
+
+    private func formatTime(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
+        let mins = Int(seconds) / 60
+        let secs = Int(seconds) % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}

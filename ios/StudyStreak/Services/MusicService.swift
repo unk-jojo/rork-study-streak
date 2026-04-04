@@ -1,0 +1,792 @@
+import Foundation
+import MusicKit
+import Combine
+
+@Observable
+class MusicService {
+    var appleMusicSearchResults: [MusicTrackResult] = []
+    var spotifySearchResults: [SpotifyTrackResult] = []
+    var appleMusicRecommendations: [MusicPlaylistResult] = []
+    var libraryPlaylists: [AppleMusicLibraryPlaylist] = []
+    var libraryRecentlyPlayed: [MusicTrackResult] = []
+    var libraryRecentlyAdded: [AppleMusicLibraryAlbum] = []
+    var librarySongs: [MusicTrackResult] = []
+    var libraryArtists: [AppleMusicLibraryArtist] = []
+    var isLoadingSongs: Bool = false
+    var isLoadingArtists: Bool = false
+    var isSearchingAppleMusic: Bool = false
+    var isSearchingSpotify: Bool = false
+    var isLoadingRecommendations: Bool = false
+    var isLoadingLibrary: Bool = false
+    var spotifyAccessToken: String?
+    var spotifyTokenExpiry: Date?
+
+    var currentPlaybackTime: TimeInterval = 0
+    var currentTrackDuration: TimeInterval = 0
+    var playbackProgress: Double = 0
+    var appleMusicPlaybackStatus: MusicPlayer.PlaybackStatus = .stopped
+    var shuffleMode: MusicPlayer.ShuffleMode = .off
+    var repeatMode: MusicPlayer.RepeatMode = MusicPlayer.RepeatMode.none
+    var currentQueueEntry: ApplicationMusicPlayer.Queue.Entry?
+    var queueTrackCount: Int = 0
+
+    private let spotifyClientID: String
+    private let spotifyClientSecret: String
+    private var progressTimer: Timer?
+    private var stateObserver: AnyCancellable?
+    private var queueObserver: AnyCancellable?
+
+    init() {
+        self.spotifyClientID = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_ID
+        self.spotifyClientSecret = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_SECRET
+        observePlaybackState()
+    }
+
+    private func observePlaybackState() {
+        let player = ApplicationMusicPlayer.shared
+
+        stateObserver = player.state.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncPlaybackState()
+                }
+            }
+
+        queueObserver = player.queue.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncQueueState()
+                }
+            }
+    }
+
+    func syncPlaybackState() {
+        let player = ApplicationMusicPlayer.shared
+        appleMusicPlaybackStatus = player.state.playbackStatus
+        shuffleMode = player.state.shuffleMode ?? .off
+        repeatMode = player.state.repeatMode ?? .none
+    }
+
+    func syncQueueState() {
+        let player = ApplicationMusicPlayer.shared
+        currentQueueEntry = player.queue.currentEntry
+        queueTrackCount = player.queue.entries.count
+    }
+
+    func startProgressTracking() {
+        stopProgressTracking()
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateProgress()
+            }
+        }
+    }
+
+    func stopProgressTracking() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+    }
+
+    private func updateProgress() {
+        let player = ApplicationMusicPlayer.shared
+        currentPlaybackTime = player.playbackTime
+
+        if let entry = player.queue.currentEntry {
+            if let item = entry.item {
+                switch item {
+                case .song(let song):
+                    currentTrackDuration = song.duration ?? 0
+                case .musicVideo(let mv):
+                    currentTrackDuration = mv.duration ?? 0
+                @unknown default:
+                    currentTrackDuration = 0
+                }
+            }
+        }
+
+        if currentTrackDuration > 0 {
+            playbackProgress = currentPlaybackTime / currentTrackDuration
+        } else {
+            playbackProgress = 0
+        }
+    }
+
+    func seekTo(progress: Double) {
+        let player = ApplicationMusicPlayer.shared
+        if currentTrackDuration > 0 {
+            player.playbackTime = progress * currentTrackDuration
+        }
+    }
+
+    func toggleShuffle() {
+        let player = ApplicationMusicPlayer.shared
+        player.state.shuffleMode = shuffleMode == .off ? .songs : .off
+        shuffleMode = player.state.shuffleMode ?? .off
+    }
+
+    func toggleRepeat() {
+        let player = ApplicationMusicPlayer.shared
+        switch repeatMode {
+        case MusicPlayer.RepeatMode.none:
+            player.state.repeatMode = .all
+        case .all:
+            player.state.repeatMode = .one
+        case .one:
+            player.state.repeatMode = MusicPlayer.RepeatMode.none
+        @unknown default:
+            player.state.repeatMode = MusicPlayer.RepeatMode.none
+        }
+        repeatMode = player.state.repeatMode ?? .none
+    }
+
+    func playAppleMusicPlaylist(id: String) async {
+        do {
+            let request = MusicCatalogResourceRequest<MusicKit.Playlist>(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let playlist = response.items.first else { return }
+
+            let detailedPlaylist = try await playlist.with([.tracks])
+            guard let tracks = detailedPlaylist.tracks else { return }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.play()
+            startProgressTracking()
+        } catch {}
+    }
+
+    func fetchAppleMusicPlaylistTracks(id: String) async -> [MusicTrackResult] {
+        do {
+            let request = MusicCatalogResourceRequest<MusicKit.Playlist>(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let playlist = response.items.first else { return [] }
+
+            let detailedPlaylist = try await playlist.with([.tracks])
+            guard let tracks = detailedPlaylist.tracks else { return [] }
+
+            return tracks.compactMap { track -> MusicTrackResult? in
+                switch track {
+                case .song(let song):
+                    return MusicTrackResult(
+                        id: song.id.rawValue,
+                        title: song.title,
+                        artist: song.artistName,
+                        albumName: song.albumTitle ?? "",
+                        artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                        durationSeconds: Int(song.duration ?? 0),
+                        previewURL: nil,
+                        appleMusicID: song.id.rawValue,
+                        spotifyURI: nil
+                    )
+                default:
+                    return nil
+                }
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func searchAppleMusic(query: String) async {
+        guard !query.isEmpty else {
+            appleMusicSearchResults = []
+            return
+        }
+
+        isSearchingAppleMusic = true
+        defer { isSearchingAppleMusic = false }
+
+        do {
+            var request = MusicCatalogSearchRequest(term: query, types: [Song.self])
+            request.limit = 25
+            let response = try await request.response()
+
+            appleMusicSearchResults = response.songs.map { song in
+                MusicTrackResult(
+                    id: song.id.rawValue,
+                    title: song.title,
+                    artist: song.artistName,
+                    albumName: song.albumTitle ?? "",
+                    artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                    durationSeconds: Int(song.duration ?? 0),
+                    previewURL: nil,
+                    appleMusicID: song.id.rawValue,
+                    spotifyURI: nil
+                )
+            }
+        } catch {
+            appleMusicSearchResults = []
+        }
+    }
+
+    func searchSpotify(query: String) async {
+        guard !query.isEmpty else {
+            spotifySearchResults = []
+            return
+        }
+
+        isSearchingSpotify = true
+        defer { isSearchingSpotify = false }
+
+        guard let token = await getSpotifyToken() else {
+            spotifySearchResults = []
+            return
+        }
+
+        let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        guard let url = URL(string: "https://api.spotify.com/v1/search?q=\(encodedQuery)&type=track&limit=25&market=US") else { return }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifySearchResponse.self, from: data)
+
+            spotifySearchResults = decoded.tracks.items.map { track in
+                let artworkURL = track.album.images.first?.url
+                return SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: track.album.name,
+                    artworkURL: artworkURL,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            spotifySearchResults = []
+        }
+    }
+
+    func fetchSpotifyStudyPlaylists() async -> [SpotifyPlaylistResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        let queries = ["study focus instrumental", "lofi study beats", "classical study music"]
+        var allPlaylists: [SpotifyPlaylistResult] = []
+
+        for query in queries {
+            let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+            guard let url = URL(string: "https://api.spotify.com/v1/search?q=\(encodedQuery)&type=playlist&limit=6&market=US") else { continue }
+
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            do {
+                let (data, _) = try await URLSession.shared.data(for: request)
+                let decoded = try JSONDecoder().decode(SpotifyPlaylistSearchResponse.self, from: data)
+
+                let playlists = decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
+                    guard let item else { return nil }
+                    return SpotifyPlaylistResult(
+                        id: item.id,
+                        name: item.name,
+                        description: item.description ?? "",
+                        imageURL: item.images.first?.url,
+                        ownerName: item.owner.display_name ?? "Spotify",
+                        trackCount: item.tracks.total,
+                        externalURL: item.external_urls.spotify
+                    )
+                }
+                allPlaylists.append(contentsOf: playlists)
+            } catch {
+                continue
+            }
+        }
+
+        return allPlaylists
+    }
+
+    func fetchAppleMusicRecommendations() async {
+        isLoadingRecommendations = true
+        defer { isLoadingRecommendations = false }
+
+        do {
+            var request = MusicCatalogSearchRequest(term: "study focus", types: [MusicKit.Playlist.self])
+            request.limit = 10
+            let response = try await request.response()
+
+            appleMusicRecommendations = response.playlists.map { playlist in
+                MusicPlaylistResult(
+                    id: playlist.id.rawValue,
+                    name: playlist.name,
+                    curatorName: playlist.curatorName ?? "Apple Music",
+                    artworkURL: playlist.artwork?.url(width: 300, height: 300)?.absoluteString,
+                    description: playlist.shortDescription ?? ""
+                )
+            }
+        } catch {
+            appleMusicRecommendations = []
+        }
+    }
+
+    func fetchLibraryPlaylists() async {
+        isLoadingLibrary = true
+        defer { isLoadingLibrary = false }
+
+        do {
+            var request = MusicLibraryRequest<MusicKit.Playlist>()
+            request.limit = 30
+            let response = try await request.response()
+
+            libraryPlaylists = response.items.map { playlist in
+                AppleMusicLibraryPlaylist(
+                    id: playlist.id.rawValue,
+                    name: playlist.name,
+                    artworkURL: playlist.artwork?.url(width: 300, height: 300)?.absoluteString,
+                    curatorName: playlist.curatorName ?? "My Library",
+                    trackCount: playlist.tracks?.count,
+                    lastPlayedDate: playlist.lastPlayedDate,
+                    isOwnedByUser: true
+                )
+            }
+        } catch {
+            libraryPlaylists = []
+        }
+    }
+
+    func fetchLibraryRecentlyPlayed() async {
+        do {
+            let request = MusicRecentlyPlayedRequest<Song>()
+            let response = try await request.response()
+
+            libraryRecentlyPlayed = response.items.prefix(20).map { song in
+                MusicTrackResult(
+                    id: song.id.rawValue,
+                    title: song.title,
+                    artist: song.artistName,
+                    albumName: song.albumTitle ?? "",
+                    artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                    durationSeconds: Int(song.duration ?? 0),
+                    previewURL: nil,
+                    appleMusicID: song.id.rawValue,
+                    spotifyURI: nil,
+                    isLibraryItem: true
+                )
+            }
+        } catch {
+            libraryRecentlyPlayed = []
+        }
+    }
+
+    func fetchLibraryRecentlyAdded() async {
+        do {
+            var request = MusicLibraryRequest<Album>()
+            request.limit = 15
+            let response = try await request.response()
+
+            libraryRecentlyAdded = response.items.map { album in
+                AppleMusicLibraryAlbum(
+                    id: album.id.rawValue,
+                    title: album.title,
+                    artistName: album.artistName,
+                    artworkURL: album.artwork?.url(width: 300, height: 300)?.absoluteString,
+                    trackCount: album.trackCount
+                )
+            }
+        } catch {
+            libraryRecentlyAdded = []
+        }
+    }
+
+    func playLibraryPlaylist(id: String) async {
+        do {
+            var request = MusicLibraryRequest<MusicKit.Playlist>()
+            request.filter(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let playlist = response.items.first else { return }
+
+            let detailedPlaylist = try await playlist.with([.tracks])
+            guard let tracks = detailedPlaylist.tracks else { return }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.play()
+            startProgressTracking()
+        } catch {}
+    }
+
+    func fetchLibraryPlaylistTracks(id: String) async -> [MusicTrackResult] {
+        do {
+            var request = MusicLibraryRequest<MusicKit.Playlist>()
+            request.filter(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let playlist = response.items.first else { return [] }
+
+            let detailedPlaylist = try await playlist.with([.tracks])
+            guard let tracks = detailedPlaylist.tracks else { return [] }
+
+            return tracks.compactMap { track -> MusicTrackResult? in
+                switch track {
+                case .song(let song):
+                    return MusicTrackResult(
+                        id: song.id.rawValue,
+                        title: song.title,
+                        artist: song.artistName,
+                        albumName: song.albumTitle ?? "",
+                        artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                        durationSeconds: Int(song.duration ?? 0),
+                        previewURL: nil,
+                        appleMusicID: song.id.rawValue,
+                        spotifyURI: nil,
+                        isLibraryItem: true
+                    )
+                default:
+                    return nil
+                }
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchLibrarySongs() async {
+        isLoadingSongs = true
+        defer { isLoadingSongs = false }
+
+        do {
+            var request = MusicLibraryRequest<Song>()
+            request.limit = 100
+            request.sort(by: \.libraryAddedDate, ascending: false)
+            let response = try await request.response()
+
+            librarySongs = response.items.map { song in
+                MusicTrackResult(
+                    id: song.id.rawValue,
+                    title: song.title,
+                    artist: song.artistName,
+                    albumName: song.albumTitle ?? "",
+                    artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                    durationSeconds: Int(song.duration ?? 0),
+                    previewURL: nil,
+                    appleMusicID: song.id.rawValue,
+                    spotifyURI: nil,
+                    isLibraryItem: true
+                )
+            }
+        } catch {
+            librarySongs = []
+        }
+    }
+
+    func playLibrarySong(id: String) async {
+        do {
+            var request = MusicLibraryRequest<Song>()
+            request.filter(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let song = response.items.first else { return }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = [song]
+            try await player.play()
+            startProgressTracking()
+        } catch {}
+    }
+
+    func playAllLibrarySongs(shuffle: Bool) async {
+        do {
+            var request = MusicLibraryRequest<Song>()
+            request.limit = 100
+            request.sort(by: \.libraryAddedDate, ascending: false)
+            let response = try await request.response()
+            guard !response.items.isEmpty else { return }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = ApplicationMusicPlayer.Queue(for: response.items)
+            if shuffle {
+                player.state.shuffleMode = .songs
+            }
+            try await player.play()
+            startProgressTracking()
+        } catch {}
+    }
+
+    func fetchLibraryArtists() async {
+        isLoadingArtists = true
+        defer { isLoadingArtists = false }
+
+        do {
+            var request = MusicLibraryRequest<Artist>()
+            request.limit = 50
+            let response = try await request.response()
+
+            libraryArtists = response.items.map { artist in
+                AppleMusicLibraryArtist(
+                    id: artist.id.rawValue,
+                    name: artist.name,
+                    artworkURL: artist.artwork?.url(width: 200, height: 200)?.absoluteString
+                )
+            }
+        } catch {
+            libraryArtists = []
+        }
+    }
+
+    func fetchArtistTopSongs(id: String) async -> [MusicTrackResult] {
+        do {
+            let request = MusicCatalogResourceRequest<Artist>(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let artist = response.items.first else { return [] }
+
+            let detailed = try await artist.with([.topSongs])
+            guard let songs = detailed.topSongs else { return [] }
+
+            return songs.prefix(20).map { song in
+                MusicTrackResult(
+                    id: song.id.rawValue,
+                    title: song.title,
+                    artist: song.artistName,
+                    albumName: song.albumTitle ?? "",
+                    artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                    durationSeconds: Int(song.duration ?? 0),
+                    previewURL: nil,
+                    appleMusicID: song.id.rawValue,
+                    spotifyURI: nil
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func playAlbum(id: String) async {
+        do {
+            var request = MusicLibraryRequest<Album>()
+            request.filter(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let album = response.items.first else { return }
+
+            let detailedAlbum = try await album.with([.tracks])
+            guard let tracks = detailedAlbum.tracks else { return }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.play()
+            startProgressTracking()
+        } catch {}
+    }
+
+    func getSpotifyToken() async -> String? {
+        if let token = spotifyAccessToken, let expiry = spotifyTokenExpiry, Date() < expiry {
+            return token
+        }
+
+        guard !spotifyClientID.isEmpty, !spotifyClientSecret.isEmpty else { return nil }
+
+        let credentials = "\(spotifyClientID):\(spotifyClientSecret)"
+        guard let credData = credentials.data(using: .utf8) else { return nil }
+        let base64Credentials = credData.base64EncodedString()
+
+        guard let url = URL(string: "https://accounts.spotify.com/api/token") else { return nil }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Basic \(base64Credentials)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = "grant_type=client_credentials".data(using: .utf8)
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyTokenResponse.self, from: data)
+            spotifyAccessToken = decoded.access_token
+            spotifyTokenExpiry = Date().addingTimeInterval(TimeInterval(decoded.expires_in - 60))
+            return decoded.access_token
+        } catch {
+            return nil
+        }
+    }
+
+    var hasSpotifyCredentials: Bool {
+        !spotifyClientID.isEmpty && !spotifyClientSecret.isEmpty
+    }
+
+    var currentEntryTitle: String? {
+        guard let entry = currentQueueEntry, let item = entry.item else { return nil }
+        switch item {
+        case .song(let song): return song.title
+        case .musicVideo(let mv): return mv.title
+        @unknown default: return nil
+        }
+    }
+
+    var currentEntryArtist: String? {
+        guard let entry = currentQueueEntry, let item = entry.item else { return nil }
+        switch item {
+        case .song(let song): return song.artistName
+        case .musicVideo(let mv): return mv.artistName
+        @unknown default: return nil
+        }
+    }
+
+    var currentEntryArtworkURL: String? {
+        guard let entry = currentQueueEntry, let item = entry.item else { return nil }
+        switch item {
+        case .song(let song): return song.artwork?.url(width: 300, height: 300)?.absoluteString
+        case .musicVideo(let mv): return mv.artwork?.url(width: 300, height: 300)?.absoluteString
+        @unknown default: return nil
+        }
+    }
+
+    var currentEntryAlbum: String? {
+        guard let entry = currentQueueEntry, let item = entry.item else { return nil }
+        switch item {
+        case .song(let song): return song.albumTitle
+        default: return nil
+        }
+    }
+}
+
+nonisolated struct MusicTrackResult: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
+    let albumName: String
+    let artworkURL: String?
+    let durationSeconds: Int
+    let previewURL: String?
+    let appleMusicID: String?
+    let spotifyURI: String?
+    var isLibraryItem: Bool = false
+
+    var formattedDuration: String {
+        let mins = durationSeconds / 60
+        let secs = durationSeconds % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+nonisolated struct SpotifyTrackResult: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
+    let albumName: String
+    let artworkURL: String?
+    let durationMs: Int
+    let previewURL: String?
+    let spotifyURI: String
+    let externalURL: String?
+
+    var formattedDuration: String {
+        let totalSeconds = durationMs / 1000
+        let mins = totalSeconds / 60
+        let secs = totalSeconds % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+nonisolated struct MusicPlaylistResult: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let curatorName: String
+    let artworkURL: String?
+    let description: String
+}
+
+nonisolated struct SpotifyPlaylistResult: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let imageURL: String?
+    let ownerName: String
+    let trackCount: Int
+    let externalURL: String?
+}
+
+nonisolated struct SpotifyTokenResponse: Codable, Sendable {
+    let access_token: String
+    let token_type: String
+    let expires_in: Int
+}
+
+nonisolated struct SpotifySearchResponse: Codable, Sendable {
+    let tracks: SpotifyTracksContainer
+}
+
+nonisolated struct SpotifyTracksContainer: Codable, Sendable {
+    let items: [SpotifyTrackItem]
+}
+
+nonisolated struct SpotifyTrackItem: Codable, Sendable {
+    let id: String
+    let name: String
+    let artists: [SpotifyArtist]
+    let album: SpotifyAlbum
+    let duration_ms: Int
+    let preview_url: String?
+    let uri: String
+    let external_urls: SpotifyExternalURLs
+}
+
+nonisolated struct SpotifyArtist: Codable, Sendable {
+    let name: String
+}
+
+nonisolated struct SpotifyAlbum: Codable, Sendable {
+    let name: String
+    let images: [SpotifyImage]
+}
+
+nonisolated struct SpotifyImage: Codable, Sendable {
+    let url: String
+    let height: Int?
+    let width: Int?
+}
+
+nonisolated struct SpotifyExternalURLs: Codable, Sendable {
+    let spotify: String?
+}
+
+nonisolated struct SpotifyPlaylistSearchResponse: Codable, Sendable {
+    let playlists: SpotifyPlaylistsContainer
+}
+
+nonisolated struct SpotifyPlaylistsContainer: Codable, Sendable {
+    let items: [SpotifyPlaylistItem?]
+}
+
+nonisolated struct SpotifyPlaylistItem: Codable, Sendable {
+    let id: String
+    let name: String
+    let description: String?
+    let images: [SpotifyImage]
+    let owner: SpotifyOwner
+    let tracks: SpotifyPlaylistTracks
+    let external_urls: SpotifyExternalURLs
+}
+
+nonisolated struct SpotifyOwner: Codable, Sendable {
+    let display_name: String?
+}
+
+nonisolated struct SpotifyPlaylistTracks: Codable, Sendable {
+    let total: Int
+}
+
+nonisolated struct AppleMusicLibraryPlaylist: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let artworkURL: String?
+    let curatorName: String
+    let trackCount: Int?
+    let lastPlayedDate: Date?
+    let isOwnedByUser: Bool
+}
+
+nonisolated struct AppleMusicLibraryAlbum: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let artistName: String
+    let artworkURL: String?
+    let trackCount: Int
+}
+
+nonisolated struct AppleMusicLibraryArtist: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let artworkURL: String?
+}

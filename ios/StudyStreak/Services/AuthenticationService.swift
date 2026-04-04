@@ -1,0 +1,543 @@
+import SwiftUI
+import LocalAuthentication
+import AuthenticationServices
+import CryptoKit
+import Security
+import GoogleSignIn
+
+@Observable
+class AuthenticationService {
+    var currentUser: AppUser?
+    var isAuthenticated: Bool = false
+    var isAppLockEnabled: Bool = false
+    var isAppLocked: Bool = false
+    var autoLockTimeout: AutoLockTimeout = .immediately
+
+    private let userKey = "current_user"
+    private let appLockKey = "app_lock_enabled"
+    private let autoLockKey = "auto_lock_timeout"
+    private let loginAttemptsKey = "login_attempts"
+    private let lockoutUntilKey = "lockout_until"
+    private let keychain = KeychainService.shared
+    private let database = DatabaseService.shared
+    private let security = SecurityService.shared
+    private let maxLoginAttempts = 5
+    private let baseLockoutDuration: TimeInterval = 60
+    private let maxPasswordLength = 128
+    private let maxEmailLength = 254
+    private var lastInteractionDate: Date = Date()
+    private let lastInteractionKey = "last_interaction_date"
+
+    init() {
+        loadUser()
+        isAppLockEnabled = database.getBool(forKey: appLockKey)
+        let timeoutRaw = database.getString(forKey: autoLockKey) ?? AutoLockTimeout.immediately.rawValue
+        autoLockTimeout = AutoLockTimeout(rawValue: timeoutRaw) ?? .immediately
+        let storedInteraction = database.getDouble(forKey: lastInteractionKey)
+        if storedInteraction > 0 {
+            lastInteractionDate = Date(timeIntervalSince1970: storedInteraction)
+        }
+        if isAuthenticated && isAppLockEnabled {
+            isAppLocked = true
+        }
+        if isAuthenticated && security.isSessionExpired {
+            signOut()
+        }
+    }
+
+    var biometricType: LABiometryType {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType
+    }
+
+    var canUseBiometrics: Bool {
+        let context = LAContext()
+        return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
+    var isLockedOut: Bool {
+        let lockoutTimestamp = database.getDouble(forKey: lockoutUntilKey)
+        guard lockoutTimestamp > 0 else { return false }
+        let lockoutUntil = Date(timeIntervalSince1970: lockoutTimestamp)
+        if Date() < lockoutUntil {
+            return true
+        }
+        database.removeValue(forKey: lockoutUntilKey)
+        database.setInt(0, forKey: loginAttemptsKey)
+        return false
+    }
+
+    var remainingLockoutSeconds: Int {
+        let lockoutTimestamp = database.getDouble(forKey: lockoutUntilKey)
+        guard lockoutTimestamp > 0 else { return 0 }
+        let lockoutUntil = Date(timeIntervalSince1970: lockoutTimestamp)
+        return max(0, Int(lockoutUntil.timeIntervalSinceNow))
+    }
+
+    var remainingLoginAttempts: Int {
+        let attempts = database.getInt(forKey: loginAttemptsKey)
+        return max(0, maxLoginAttempts - attempts)
+    }
+
+    var failedAttemptCount: Int {
+        database.getInt(forKey: loginAttemptsKey)
+    }
+
+    func authenticateWithBiometrics() async -> Bool {
+        let context = LAContext()
+        context.localizedCancelTitle = "Use Passcode"
+
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return false
+        }
+
+        do {
+            let success = try await context.evaluatePolicy(
+                .deviceOwnerAuthenticationWithBiometrics,
+                localizedReason: "Unlock StudyStreak to access your data"
+            )
+            if success {
+                isAppLocked = false
+            }
+            return success
+        } catch {
+            return false
+        }
+    }
+
+    func signInWithApple(authorization: ASAuthorization) {
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else { return }
+
+        let userId = credential.user
+        let fullName = [credential.fullName?.givenName, credential.fullName?.familyName]
+            .compactMap { $0 }
+            .joined(separator: " ")
+        let email = credential.email
+
+        let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
+
+        let user = AppUser(
+            id: userId,
+            displayName: fullName.isEmpty ? (existingUser?.displayName ?? "Student") : fullName,
+            email: email ?? existingUser?.email,
+            photoURL: nil,
+            authProvider: .apple,
+            createdAt: existingUser?.createdAt ?? Date(),
+            lastLoginAt: Date()
+        )
+
+        resetLoginAttempts()
+        saveUser(user)
+    }
+
+    func signInWithEmail(email: String, password: String, isNewAccount: Bool) -> Result<Void, AuthError> {
+        guard !isLockedOut else { return .failure(.accountLocked) }
+
+        let sanitizedEmail = sanitizeEmail(email)
+        guard sanitizedEmail.count <= maxEmailLength else { return .failure(.invalidEmail) }
+        guard isValidEmail(sanitizedEmail) else { return .failure(.invalidEmail) }
+        guard password.count >= 8 else { return .failure(.weakPassword) }
+        guard password.count <= maxPasswordLength else { return .failure(.weakPassword) }
+
+        if isNewAccount {
+            guard Self.passwordStrength(password) != .weak else {
+                return .failure(.weakPassword)
+            }
+
+            if keychain.loadString(for: "salt_\(sanitizedEmail)") != nil {
+                return .failure(.emailAlreadyInUse)
+            }
+
+            let salt = generateSalt()
+            let passwordHash = hashPassword(password, salt: salt)
+
+            try? keychain.saveString(salt, for: "salt_\(sanitizedEmail)")
+            try? keychain.saveString(passwordHash, for: "pwd_\(sanitizedEmail)")
+
+            let user = AppUser(
+                id: UUID().uuidString,
+                displayName: sanitizedEmail.components(separatedBy: "@").first ?? "Student",
+                email: sanitizedEmail,
+                photoURL: nil,
+                authProvider: .email,
+                createdAt: Date(),
+                lastLoginAt: Date()
+            )
+
+            try? keychain.saveCodable(user, for: "user_\(sanitizedEmail)")
+            resetLoginAttempts()
+            saveUser(user)
+            return .success(())
+        } else {
+            guard let storedSalt = keychain.loadString(for: "salt_\(sanitizedEmail)"),
+                  let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") else {
+                if let legacyHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+                    let legacyComputed = legacyHashPassword(password)
+                    if legacyComputed == legacyHash {
+                        migrateLegacyPassword(email: sanitizedEmail, password: password)
+                        if let existingUser = keychain.loadCodable(for: "user_\(sanitizedEmail)", as: AppUser.self) {
+                            var user = existingUser
+                            user.lastLoginAt = Date()
+                            resetLoginAttempts()
+                            saveUser(user)
+                            return .success(())
+                        }
+                    }
+                }
+                recordFailedAttempt()
+                return .failure(.invalidCredentials)
+            }
+
+            let passwordHash = hashPassword(password, salt: storedSalt)
+            guard timingSafeCompare(storedHash, passwordHash) else {
+                recordFailedAttempt()
+                return .failure(.invalidCredentials)
+            }
+
+            if let existingUser = keychain.loadCodable(for: "user_\(sanitizedEmail)", as: AppUser.self) {
+                var user = existingUser
+                user.lastLoginAt = Date()
+                resetLoginAttempts()
+                saveUser(user)
+                return .success(())
+            }
+
+            return .failure(.userNotFound)
+        }
+    }
+
+    func signInWithGoogle(user gidUser: GIDGoogleUser) {
+        let userId = gidUser.userID ?? UUID().uuidString
+        let fullName = gidUser.profile?.name ?? "Student"
+        let email = gidUser.profile?.email
+        let photoURL = gidUser.profile?.imageURL(withDimension: 200)?.absoluteString
+
+        let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
+
+        let user = AppUser(
+            id: userId,
+            displayName: fullName.isEmpty ? (existingUser?.displayName ?? "Student") : fullName,
+            email: email ?? existingUser?.email,
+            photoURL: photoURL,
+            authProvider: .google,
+            createdAt: existingUser?.createdAt ?? Date(),
+            lastLoginAt: Date()
+        )
+
+        resetLoginAttempts()
+        saveUser(user)
+    }
+
+    func signInAsGuest() {
+        let user = AppUser(
+            id: UUID().uuidString,
+            displayName: "Student",
+            email: nil,
+            photoURL: nil,
+            authProvider: .guest,
+            createdAt: Date(),
+            lastLoginAt: Date()
+        )
+        saveUser(user)
+    }
+
+    func signOut() {
+        currentUser = nil
+        isAuthenticated = false
+        isAppLocked = false
+        keychain.delete(userKey)
+        database.removeValue(forKey: appLockKey)
+        isAppLockEnabled = false
+    }
+
+    func toggleAppLock(_ enabled: Bool) {
+        isAppLockEnabled = enabled
+        database.setBool(enabled, forKey: appLockKey)
+        if !enabled {
+            isAppLocked = false
+        }
+    }
+
+    func setAutoLockTimeout(_ timeout: AutoLockTimeout) {
+        autoLockTimeout = timeout
+        database.setString(timeout.rawValue, forKey: autoLockKey)
+    }
+
+    func lockApp() {
+        guard isAppLockEnabled else { return }
+        isAppLocked = true
+    }
+
+    func lockAppIfNeeded() {
+        guard isAppLockEnabled, isAuthenticated else { return }
+        let elapsed = Date().timeIntervalSince(lastInteractionDate)
+        let threshold = autoLockTimeout.seconds
+        if threshold == 0 || elapsed >= threshold {
+            isAppLocked = true
+        }
+    }
+
+    func recordInteraction() {
+        lastInteractionDate = Date()
+        database.setDouble(lastInteractionDate.timeIntervalSince1970, forKey: lastInteractionKey)
+        security.recordActivity()
+    }
+
+    func updateDisplayName(_ name: String) {
+        guard var user = currentUser, !name.isEmpty else { return }
+        user.displayName = name
+        saveUser(user)
+    }
+
+    func updateEmail(_ email: String) {
+        guard var user = currentUser, isValidEmail(email) else { return }
+        user.email = email
+        saveUser(user)
+    }
+
+    func changePassword(currentPassword: String, newPassword: String) -> Result<Void, AuthError> {
+        guard let email = currentUser?.email else { return .failure(.unknown) }
+        guard newPassword.count >= 8 else { return .failure(.weakPassword) }
+        guard newPassword.count <= maxPasswordLength else { return .failure(.weakPassword) }
+        guard Self.passwordStrength(newPassword) != .weak else { return .failure(.weakPassword) }
+        guard currentPassword != newPassword else { return .failure(.samePassword) }
+
+        let sanitizedEmail = sanitizeEmail(email)
+
+        if let storedSalt = keychain.loadString(for: "salt_\(sanitizedEmail)"),
+           let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let currentHash = hashPassword(currentPassword, salt: storedSalt)
+            guard timingSafeCompare(storedHash, currentHash) else { return .failure(.invalidCredentials) }
+        } else if let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let legacyHash = legacyHashPassword(currentPassword)
+            guard timingSafeCompare(storedHash, legacyHash) else { return .failure(.invalidCredentials) }
+        } else {
+            return .failure(.invalidCredentials)
+        }
+
+        let newSalt = generateSalt()
+        let newHash = hashPassword(newPassword, salt: newSalt)
+        try? keychain.saveString(newSalt, for: "salt_\(sanitizedEmail)")
+        try? keychain.saveString(newHash, for: "pwd_\(sanitizedEmail)")
+        return .success(())
+    }
+
+    func deleteAccount() {
+        if let email = currentUser?.email {
+            let sanitizedEmail = email.lowercased()
+            keychain.delete("pwd_\(sanitizedEmail)")
+            keychain.delete("salt_\(sanitizedEmail)")
+            keychain.delete("user_\(sanitizedEmail)")
+        }
+        signOut()
+    }
+
+    func wipeAllData() {
+        if let email = currentUser?.email {
+            let sanitizedEmail = email.lowercased()
+            keychain.delete("pwd_\(sanitizedEmail)")
+            keychain.delete("salt_\(sanitizedEmail)")
+            keychain.delete("user_\(sanitizedEmail)")
+        }
+        keychain.deleteAll()
+        Task { await AsyncStorageService.shared.clear() }
+        signOut()
+    }
+
+    static func passwordStrength(_ password: String) -> PasswordStrength {
+        guard !password.isEmpty else { return .empty }
+        var score = 0
+        if password.count >= 8 { score += 1 }
+        if password.count >= 12 { score += 1 }
+        if password.range(of: "[A-Z]", options: .regularExpression) != nil { score += 1 }
+        if password.range(of: "[a-z]", options: .regularExpression) != nil { score += 1 }
+        if password.range(of: "[0-9]", options: .regularExpression) != nil { score += 1 }
+        if password.range(of: "[^A-Za-z0-9]", options: .regularExpression) != nil { score += 1 }
+
+        switch score {
+        case 0...2: return .weak
+        case 3...4: return .medium
+        default: return .strong
+        }
+    }
+
+    static func passwordRequirements(_ password: String) -> [PasswordRequirement] {
+        [
+            PasswordRequirement(label: "8+ characters", isMet: password.count >= 8),
+            PasswordRequirement(label: "Uppercase letter", isMet: password.range(of: "[A-Z]", options: .regularExpression) != nil),
+            PasswordRequirement(label: "Lowercase letter", isMet: password.range(of: "[a-z]", options: .regularExpression) != nil),
+            PasswordRequirement(label: "Number", isMet: password.range(of: "[0-9]", options: .regularExpression) != nil),
+            PasswordRequirement(label: "Special character", isMet: password.range(of: "[^A-Za-z0-9]", options: .regularExpression) != nil),
+        ]
+    }
+
+    private func saveUser(_ user: AppUser) {
+        currentUser = user
+        isAuthenticated = true
+        try? keychain.saveCodable(user, for: userKey)
+    }
+
+    private func loadUser() {
+        if let user = keychain.loadCodable(for: userKey, as: AppUser.self) {
+            currentUser = user
+            isAuthenticated = true
+        }
+    }
+
+    private func sanitizeEmail(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .filter { !$0.isNewline }
+    }
+
+    private func isValidEmail(_ email: String) -> Bool {
+        let pattern = #"^[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#
+        return email.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private func timingSafeCompare(_ a: String, _ b: String) -> Bool {
+        guard a.count == b.count else { return false }
+        let aBytes = Array(a.utf8)
+        let bBytes = Array(b.utf8)
+        var result: UInt8 = 0
+        for i in 0..<aBytes.count {
+            result |= aBytes[i] ^ bBytes[i]
+        }
+        return result == 0
+    }
+
+    private func generateSalt() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64EncodedString()
+    }
+
+    private func hashPassword(_ password: String, salt: String) -> String {
+        let combined = salt + password
+        let data = Data(combined.utf8)
+        var hash = SHA256.hash(data: data)
+        for _ in 0..<10000 {
+            var nextData = Data(hash)
+            nextData.append(data)
+            hash = SHA256.hash(data: nextData)
+        }
+        return hash.compactMap { String(format: "%02x", $0) }.joined()
+    }
+
+    private func legacyHashPassword(_ password: String) -> String {
+        let data = Data(password.utf8)
+        let hash = SHA256.hash(data: data)
+        return hash.compactMap { String(format: "%02x", $0) }.joined()
+    }
+
+    private func migrateLegacyPassword(email: String, password: String) {
+        let salt = generateSalt()
+        let newHash = hashPassword(password, salt: salt)
+        try? keychain.saveString(salt, for: "salt_\(email)")
+        try? keychain.saveString(newHash, for: "pwd_\(email)")
+    }
+
+    private func recordFailedAttempt() {
+        var attempts = database.getInt(forKey: loginAttemptsKey)
+        attempts += 1
+        database.setInt(attempts, forKey: loginAttemptsKey)
+
+        if security.shouldWipeData(failedAttempts: attempts) {
+            wipeAllData()
+            return
+        }
+
+        if attempts >= maxLoginAttempts {
+            let multiplier = Double(attempts / maxLoginAttempts)
+            let duration = baseLockoutDuration * min(multiplier, 5)
+            let lockoutUntil = Date().addingTimeInterval(duration)
+            database.setDouble(lockoutUntil.timeIntervalSince1970, forKey: lockoutUntilKey)
+        }
+    }
+
+    private func resetLoginAttempts() {
+        database.setInt(0, forKey: loginAttemptsKey)
+        database.removeValue(forKey: lockoutUntilKey)
+    }
+
+    nonisolated struct PasswordRequirement: Sendable, Identifiable {
+        let id = UUID()
+        let label: String
+        let isMet: Bool
+    }
+
+    nonisolated enum PasswordStrength: Sendable {
+        case empty, weak, medium, strong
+
+        var label: String {
+            switch self {
+            case .empty: return ""
+            case .weak: return "Weak"
+            case .medium: return "Fair"
+            case .strong: return "Strong"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .empty: return .clear
+            case .weak: return .red
+            case .medium: return .orange
+            case .strong: return .green
+            }
+        }
+
+        var progress: Double {
+            switch self {
+            case .empty: return 0
+            case .weak: return 0.33
+            case .medium: return 0.66
+            case .strong: return 1.0
+            }
+        }
+    }
+
+    nonisolated enum AutoLockTimeout: String, CaseIterable, Sendable {
+        case immediately = "Immediately"
+        case thirtySeconds = "30 seconds"
+        case oneMinute = "1 minute"
+        case fiveMinutes = "5 minutes"
+        case fifteenMinutes = "15 minutes"
+
+        var seconds: TimeInterval {
+            switch self {
+            case .immediately: return 0
+            case .thirtySeconds: return 30
+            case .oneMinute: return 60
+            case .fiveMinutes: return 300
+            case .fifteenMinutes: return 900
+            }
+        }
+    }
+
+    nonisolated enum AuthError: Error, LocalizedError, Sendable {
+        case invalidEmail
+        case weakPassword
+        case invalidCredentials
+        case userNotFound
+        case accountLocked
+        case emailAlreadyInUse
+        case samePassword
+        case unknown
+
+        nonisolated var errorDescription: String? {
+            switch self {
+            case .invalidEmail: return "Please enter a valid email address."
+            case .weakPassword: return "Password needs at least 8 characters with uppercase, lowercase, and a number."
+            case .invalidCredentials: return "Incorrect email or password."
+            case .userNotFound: return "No account found with that email."
+            case .accountLocked: return "Too many failed attempts. Please wait before trying again."
+            case .emailAlreadyInUse: return "An account with this email already exists. Try signing in instead."
+            case .samePassword: return "New password must be different from your current password."
+            case .unknown: return "Something went wrong. Please try again."
+            }
+        }
+    }
+}

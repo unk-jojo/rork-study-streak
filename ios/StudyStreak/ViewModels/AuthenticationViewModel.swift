@@ -1,0 +1,218 @@
+import SwiftUI
+import UIKit
+import AuthenticationServices
+import GoogleSignIn
+
+@Observable
+class AuthenticationViewModel {
+    var authService: AuthenticationService
+
+    var email: String = ""
+    var password: String = ""
+    var confirmPassword: String = ""
+    var displayName: String = ""
+
+    var isSignUp: Bool = false
+    var isLoading: Bool = false
+    var isGoogleLoading: Bool = false
+    var errorMessage: String?
+    var showError: Bool = false
+    var lockoutTimer: Timer?
+    var lockoutSecondsRemaining: Int = 0
+
+    init(authService: AuthenticationService) {
+        self.authService = authService
+    }
+
+    var isAuthenticated: Bool { authService.isAuthenticated }
+    var isAppLocked: Bool { authService.isAppLocked }
+    var currentUser: AppUser? { authService.currentUser }
+    var isLockedOut: Bool { authService.isLockedOut }
+
+    var passwordStrength: AuthenticationService.PasswordStrength {
+        AuthenticationService.passwordStrength(password)
+    }
+
+    var passwordRequirements: [AuthenticationService.PasswordRequirement] {
+        AuthenticationService.passwordRequirements(password)
+    }
+
+    var isEmailValid: Bool {
+        let pattern = #"^[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#
+        return email.trimmingCharacters(in: .whitespacesAndNewlines)
+            .range(of: pattern, options: .regularExpression) != nil
+    }
+
+    var showEmailWarning: Bool {
+        !email.isEmpty && email.contains("@") && !isEmailValid
+    }
+
+    var passwordsMatch: Bool {
+        !confirmPassword.isEmpty && password == confirmPassword
+    }
+
+    var canSubmit: Bool {
+        guard !isAnyLoading, !isLockedOut else { return false }
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !password.isEmpty else { return false }
+        if isSignUp {
+            return passwordStrength != .weak && passwordsMatch
+        }
+        return true
+    }
+
+    func startLockoutCountdown() {
+        lockoutSecondsRemaining = authService.remainingLockoutSeconds
+        lockoutTimer?.invalidate()
+        guard lockoutSecondsRemaining > 0 else { return }
+        lockoutTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lockoutSecondsRemaining = self.authService.remainingLockoutSeconds
+                if self.lockoutSecondsRemaining <= 0 {
+                    self.lockoutTimer?.invalidate()
+                    self.lockoutTimer = nil
+                }
+            }
+        }
+    }
+
+    var lockoutTimeFormatted: String {
+        let minutes = lockoutSecondsRemaining / 60
+        let seconds = lockoutSecondsRemaining % 60
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    func signInWithEmail() {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedEmail.isEmpty, !password.isEmpty else {
+            showErrorMessage("Please fill in all fields.")
+            return
+        }
+
+        if isSignUp {
+            guard password.count >= 8 else {
+                showErrorMessage("Password must be at least 8 characters.")
+                return
+            }
+            guard passwordStrength != .weak else {
+                showErrorMessage("Password is too weak. Add uppercase, numbers, or symbols.")
+                return
+            }
+            guard password == confirmPassword else {
+                showErrorMessage("Passwords don't match.")
+                return
+            }
+        }
+
+        isLoading = true
+        let result = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: isSignUp)
+        isLoading = false
+
+        switch result {
+        case .success:
+            if isSignUp, !trimmedName.isEmpty {
+                authService.updateDisplayName(trimmedName)
+            }
+            clearFields()
+        case .failure(let error):
+            showErrorMessage(error.localizedDescription)
+            if authService.isLockedOut {
+                startLockoutCountdown()
+            }
+        }
+    }
+
+    func handleAppleSignIn(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            authService.signInWithApple(authorization: authorization)
+        case .failure:
+            showErrorMessage("Sign in with Apple failed. Please try again.")
+        }
+    }
+
+    func signInWithGoogle() {
+        let clientID = Config.EXPO_PUBLIC_GOOGLE_CLIENT_ID
+        guard !clientID.isEmpty else {
+            showErrorMessage("Google Sign-In is not configured.")
+            return
+        }
+
+        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let rootViewController = windowScene.windows.first?.rootViewController else {
+            showErrorMessage("Unable to present Google Sign-In.")
+            return
+        }
+
+        isGoogleLoading = true
+        let config = GIDConfiguration(clientID: clientID)
+        GIDSignIn.sharedInstance.configuration = config
+
+        Task {
+            do {
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController)
+                authService.signInWithGoogle(user: result.user)
+                clearFields()
+            } catch {
+                let nsError = error as NSError
+                if nsError.code == GIDSignInError.canceled.rawValue {
+                } else if nsError.code == GIDSignInError.hasNoAuthInKeychain.rawValue {
+                    showErrorMessage("No previous Google session found. Please sign in.")
+                } else {
+                    showErrorMessage("Google Sign-In failed. Please try again.")
+                }
+            }
+            isGoogleLoading = false
+        }
+    }
+
+    func restoreGoogleSignIn() {
+        let clientID = Config.EXPO_PUBLIC_GOOGLE_CLIENT_ID
+        guard !clientID.isEmpty else { return }
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+        Task {
+            do {
+                let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+                authService.signInWithGoogle(user: user)
+            } catch {}
+        }
+    }
+
+    func disconnectGoogle() {
+        GIDSignIn.sharedInstance.disconnect(completion: nil)
+    }
+
+    func signInAsGuest() {
+        authService.signInAsGuest()
+    }
+
+    func signOut() {
+        GIDSignIn.sharedInstance.signOut()
+        authService.signOut()
+        clearFields()
+    }
+
+    var isAnyLoading: Bool {
+        isLoading || isGoogleLoading
+    }
+
+    func unlockWithBiometrics() async {
+        _ = await authService.authenticateWithBiometrics()
+    }
+
+    private func showErrorMessage(_ message: String) {
+        errorMessage = message
+        showError = true
+    }
+
+    private func clearFields() {
+        email = ""
+        password = ""
+        confirmPassword = ""
+        displayName = ""
+        isSignUp = false
+    }
+}
