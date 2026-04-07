@@ -29,7 +29,18 @@ class MusicViewModel {
     var currentArtworkURL: String?
     var currentAlbumName: String = ""
     var spotifyPlaylists: [SpotifyPlaylistResult] = []
+    var spotifyFeaturedPlaylists: [SpotifyPlaylistResult] = []
+    var spotifyNewReleases: [SpotifyAlbumResult] = []
+    var spotifyCategories: [SpotifyCategoryResult] = []
+    var spotifyCategoryPlaylists: [SpotifyPlaylistResult] = []
+    var spotifyPlaylistTracks: [SpotifyTrackResult] = []
+    var selectedSpotifyCategory: SpotifyCategoryResult?
     var isLoadingSpotifyPlaylists: Bool = false
+    var isLoadingSpotifyFeatured: Bool = false
+    var isLoadingSpotifyNewReleases: Bool = false
+    var isLoadingSpotifyCategories: Bool = false
+    var isLoadingSpotifyCategoryPlaylists: Bool = false
+    var isLoadingSpotifyPlaylistTracks: Bool = false
 
     var showNowPlayingSheet: Bool = false
     var appleMusicPlaylistTracks: [MusicTrackResult] = []
@@ -167,6 +178,49 @@ class MusicViewModel {
         if !spotifyPlaylists.isEmpty {
             isSpotifyConnected = true
             database.setBool(true, forKey: spotifyConnectedKey)
+        }
+    }
+
+    func loadSpotifyFeatured() async {
+        guard musicService.hasSpotifyCredentials else { return }
+        isLoadingSpotifyFeatured = true
+        spotifyFeaturedPlaylists = await musicService.fetchSpotifyFeaturedPlaylists()
+        isLoadingSpotifyFeatured = false
+    }
+
+    func loadSpotifyNewReleases() async {
+        guard musicService.hasSpotifyCredentials else { return }
+        isLoadingSpotifyNewReleases = true
+        spotifyNewReleases = await musicService.fetchSpotifyNewReleases()
+        isLoadingSpotifyNewReleases = false
+    }
+
+    func loadSpotifyCategories() async {
+        guard musicService.hasSpotifyCredentials else { return }
+        isLoadingSpotifyCategories = true
+        spotifyCategories = await musicService.fetchSpotifyCategories()
+        isLoadingSpotifyCategories = false
+    }
+
+    func loadSpotifyCategoryPlaylists(_ category: SpotifyCategoryResult) async {
+        selectedSpotifyCategory = category
+        isLoadingSpotifyCategoryPlaylists = true
+        spotifyCategoryPlaylists = await musicService.fetchSpotifyCategoryPlaylists(categoryID: category.id)
+        isLoadingSpotifyCategoryPlaylists = false
+    }
+
+    func loadSpotifyPlaylistTracks(_ playlist: SpotifyPlaylistResult) async {
+        isLoadingSpotifyPlaylistTracks = true
+        spotifyPlaylistTracks = await musicService.fetchSpotifyPlaylistTracks(playlistID: playlist.id)
+        isLoadingSpotifyPlaylistTracks = false
+    }
+
+    func openSpotifyAlbum(_ album: SpotifyAlbumResult) {
+        let spotifyAppURI = album.uri
+        if let appURL = URL(string: spotifyAppURI), UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let webURL = album.externalURL, let url = URL(string: webURL) {
+            UIApplication.shared.open(url)
         }
     }
 

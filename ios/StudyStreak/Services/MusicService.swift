@@ -264,6 +264,149 @@ class MusicService {
         }
     }
 
+    func fetchSpotifyPlaylistTracks(playlistID: String) async -> [SpotifyTrackResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/playlists/\(playlistID)/tracks?limit=50&market=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyPlaylistTracksResponse.self, from: data)
+
+            return decoded.items.compactMap { wrapper -> SpotifyTrackResult? in
+                guard let track = wrapper?.track else { return nil }
+                let artworkURL = track.album.images.first?.url
+                return SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: track.album.name,
+                    artworkURL: artworkURL,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchSpotifyFeaturedPlaylists() async -> [SpotifyPlaylistResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/browse/featured-playlists?limit=12&country=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyFeaturedPlaylistsResponse.self, from: data)
+
+            return decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
+                guard let item else { return nil }
+                return SpotifyPlaylistResult(
+                    id: item.id,
+                    name: item.name,
+                    description: item.description ?? "",
+                    imageURL: item.images.first?.url,
+                    ownerName: item.owner.display_name ?? "Spotify",
+                    trackCount: item.tracks.total,
+                    externalURL: item.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchSpotifyNewReleases() async -> [SpotifyAlbumResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/browse/new-releases?limit=15&country=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyNewReleasesResponse.self, from: data)
+
+            return decoded.albums.items.map { album in
+                SpotifyAlbumResult(
+                    id: album.id,
+                    name: album.name,
+                    artist: album.artists.map(\.name).joined(separator: ", "),
+                    imageURL: album.images.first?.url,
+                    releaseDate: album.release_date,
+                    totalTracks: album.total_tracks ?? 0,
+                    externalURL: album.external_urls.spotify,
+                    uri: album.uri
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchSpotifyCategories() async -> [SpotifyCategoryResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/browse/categories?limit=20&country=US&locale=en_US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyCategoriesResponse.self, from: data)
+
+            return decoded.categories.items.map { cat in
+                SpotifyCategoryResult(
+                    id: cat.id,
+                    name: cat.name,
+                    iconURL: cat.icons.first?.url
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchSpotifyCategoryPlaylists(categoryID: String) async -> [SpotifyPlaylistResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/browse/categories/\(categoryID)/playlists?limit=12&country=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyCategoryPlaylistsResponse.self, from: data)
+
+            return decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
+                guard let item else { return nil }
+                return SpotifyPlaylistResult(
+                    id: item.id,
+                    name: item.name,
+                    description: item.description ?? "",
+                    imageURL: item.images.first?.url,
+                    ownerName: item.owner.display_name ?? "Spotify",
+                    trackCount: item.tracks.total,
+                    externalURL: item.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
     func fetchSpotifyStudyPlaylists() async -> [SpotifyPlaylistResult] {
         guard let token = await getSpotifyToken() else { return [] }
 
@@ -767,6 +910,56 @@ nonisolated struct SpotifyPlaylistTracks: Codable, Sendable {
     let total: Int
 }
 
+nonisolated struct SpotifyPlaylistTracksResponse: Codable, Sendable {
+    let items: [SpotifyPlaylistTrackWrapper?]
+    let total: Int
+}
+
+nonisolated struct SpotifyPlaylistTrackWrapper: Codable, Sendable {
+    let track: SpotifyTrackItem?
+}
+
+nonisolated struct SpotifyFeaturedPlaylistsResponse: Codable, Sendable {
+    let playlists: SpotifyPlaylistsContainer
+}
+
+nonisolated struct SpotifyNewReleasesResponse: Codable, Sendable {
+    let albums: SpotifyNewReleasesAlbums
+}
+
+nonisolated struct SpotifyNewReleasesAlbums: Codable, Sendable {
+    let items: [SpotifyAlbumItem]
+}
+
+nonisolated struct SpotifyAlbumItem: Codable, Sendable {
+    let id: String
+    let name: String
+    let artists: [SpotifyArtist]
+    let images: [SpotifyImage]
+    let release_date: String?
+    let total_tracks: Int?
+    let external_urls: SpotifyExternalURLs
+    let uri: String
+}
+
+nonisolated struct SpotifyCategoriesResponse: Codable, Sendable {
+    let categories: SpotifyCategoriesContainer
+}
+
+nonisolated struct SpotifyCategoriesContainer: Codable, Sendable {
+    let items: [SpotifyCategoryItem]
+}
+
+nonisolated struct SpotifyCategoryItem: Codable, Sendable {
+    let id: String
+    let name: String
+    let icons: [SpotifyImage]
+}
+
+nonisolated struct SpotifyCategoryPlaylistsResponse: Codable, Sendable {
+    let playlists: SpotifyPlaylistsContainer
+}
+
 nonisolated struct AppleMusicLibraryPlaylist: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
@@ -789,4 +982,21 @@ nonisolated struct AppleMusicLibraryArtist: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let artworkURL: String?
+}
+
+nonisolated struct SpotifyAlbumResult: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let artist: String
+    let imageURL: String?
+    let releaseDate: String?
+    let totalTracks: Int
+    let externalURL: String?
+    let uri: String
+}
+
+nonisolated struct SpotifyCategoryResult: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let iconURL: String?
 }

@@ -11,6 +11,7 @@ struct MusicView: View {
     @State private var showAppleMusicPlaylistDetail: MusicPlaylistResult?
     @State private var showLibraryPlaylistDetail: AppleMusicLibraryPlaylist?
     @State private var showArtistDetail: AppleMusicLibraryArtist?
+    @State private var selectedSpotifyCategoryForSheet: SpotifyCategoryResult?
 
     var body: some View {
         NavigationStack {
@@ -118,6 +119,11 @@ struct MusicView: View {
                     .presentationDetents([.medium, .large])
                     .presentationContentInteraction(.scrolls)
             }
+            .sheet(item: $selectedSpotifyCategoryForSheet) { category in
+                SpotifyCategoryDetailSheet(category: category, viewModel: viewModel)
+                    .presentationDetents([.medium, .large])
+                    .presentationContentInteraction(.scrolls)
+            }
             .task {
                 if viewModel.isAppleMusicAuthorized {
                     await viewModel.loadAppleMusicRecommendations()
@@ -125,6 +131,10 @@ struct MusicView: View {
                 }
                 if viewModel.musicService.hasSpotifyCredentials {
                     await viewModel.loadSpotifyPlaylists()
+                    async let featured: () = viewModel.loadSpotifyFeatured()
+                    async let releases: () = viewModel.loadSpotifyNewReleases()
+                    async let categories: () = viewModel.loadSpotifyCategories()
+                    _ = await (featured, releases, categories)
                 }
             }
             .onAppear {
@@ -946,12 +956,27 @@ struct MusicView: View {
     }
 
     private var spotifyBrowse: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 24) {
+            spotifyGenreChips
+
+            if !viewModel.spotifyFeaturedPlaylists.isEmpty {
+                spotifyFeaturedSection
+            }
+
+            if !viewModel.spotifyNewReleases.isEmpty {
+                spotifyNewReleasesSection
+            }
+
             if !viewModel.spotifyPlaylists.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("Study Playlists", systemImage: "waveform.circle.fill")
-                        .font(.headline)
-                        .foregroundStyle(.green)
+                    HStack(spacing: 8) {
+                        Image(systemName: "book.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.green)
+                        Text("Study Playlists")
+                            .font(.headline)
+                        Spacer()
+                    }
 
                     LazyVGrid(columns: [
                         GridItem(.flexible(), spacing: 12),
@@ -966,7 +991,126 @@ struct MusicView: View {
                 }
             }
 
+            if !viewModel.spotifyCategories.isEmpty {
+                spotifyCategoriesSection
+            }
+
+            if viewModel.isLoadingSpotifyFeatured || viewModel.isLoadingSpotifyNewReleases || viewModel.isLoadingSpotifyCategories {
+                ProgressView()
+                    .tint(.green)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+            }
+
             SearchPromptView(icon: "magnifyingglass", title: "Search Spotify", subtitle: "Find tracks from the Spotify catalog")
+        }
+    }
+
+    private var spotifyGenreChips: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Quick Search", systemImage: "bolt.fill")
+                .font(.headline)
+                .foregroundStyle(.green)
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(SpotifyGenreChip.genres) { genre in
+                        Button {
+                            viewModel.searchText = genre.query
+                            Task { await viewModel.performSearch() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: genre.icon)
+                                    .font(.caption2.weight(.medium))
+                                Text(genre.label)
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(.green.opacity(0.1))
+                            .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 0)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var spotifyFeaturedSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "star.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("Featured")
+                    .font(.headline)
+                Spacer()
+            }
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(viewModel.spotifyFeaturedPlaylists) { playlist in
+                        SpotifyDiscoverCard(playlist: playlist) {
+                            selectedSpotifyPlaylist = playlist
+                        }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 0)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var spotifyNewReleasesSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "flame.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("New Releases")
+                    .font(.headline)
+                Spacer()
+            }
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(viewModel.spotifyNewReleases) { album in
+                        SpotifyNewReleaseCard(album: album) {
+                            viewModel.openSpotifyAlbum(album)
+                        }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 0)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var spotifyCategoriesSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("Browse Categories")
+                    .font(.headline)
+                Spacer()
+            }
+
+            LazyVGrid(columns: [
+                GridItem(.flexible(), spacing: 10),
+                GridItem(.flexible(), spacing: 10),
+                GridItem(.flexible(), spacing: 10)
+            ], spacing: 10) {
+                ForEach(viewModel.spotifyCategories.prefix(12)) { category in
+                    SpotifyCategoryTile(category: category) {
+                        selectedSpotifyCategoryForSheet = category
+                    }
+                }
+            }
         }
     }
 
@@ -2758,76 +2902,108 @@ private struct SpotifyPlaylistDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                if let imageURL = playlist.imageURL, let url = URL(string: imageURL) {
-                    Color(.tertiarySystemFill)
-                        .frame(height: 180)
-                        .overlay {
-                            AsyncImage(url: url) { phase in
-                                if let image = phase.image {
-                                    image.resizable().aspectRatio(contentMode: .fill)
+            ScrollView {
+                VStack(spacing: 20) {
+                    if let imageURL = playlist.imageURL, let url = URL(string: imageURL) {
+                        Color(.tertiarySystemFill)
+                            .frame(height: 200)
+                            .overlay {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().aspectRatio(contentMode: .fill)
+                                    }
                                 }
+                                .allowsHitTesting(false)
                             }
-                            .allowsHitTesting(false)
-                        }
-                        .clipShape(.rect(cornerRadius: 20))
-                        .padding(.horizontal)
-                } else {
-                    LinearGradient(colors: [.green.opacity(0.6), .green.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .frame(height: 180)
-                        .overlay {
-                            Image(systemName: "waveform.circle.fill")
-                                .font(.system(size: 48))
-                                .foregroundStyle(.white)
-                        }
-                        .clipShape(.rect(cornerRadius: 20))
-                        .padding(.horizontal)
-                }
-
-                VStack(spacing: 6) {
-                    Text(playlist.name)
-                        .font(.title3.bold())
-                        .multilineTextAlignment(.center)
-
-                    HStack(spacing: 8) {
-                        Text(playlist.ownerName)
-                        Text("·")
-                        Text("\(playlist.trackCount) tracks")
+                            .clipShape(.rect(cornerRadius: 20))
+                            .shadow(color: .green.opacity(0.2), radius: 20, y: 8)
+                            .padding(.horizontal)
+                    } else {
+                        LinearGradient(colors: [.green.opacity(0.6), .green.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .frame(height: 200)
+                            .overlay {
+                                Image(systemName: "waveform.circle.fill")
+                                    .font(.system(size: 48))
+                                    .foregroundStyle(.white)
+                            }
+                            .clipShape(.rect(cornerRadius: 20))
+                            .padding(.horizontal)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
 
-                    if !playlist.description.isEmpty {
-                        Text(playlist.description)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                    VStack(spacing: 6) {
+                        Text(playlist.name)
+                            .font(.title3.bold())
                             .multilineTextAlignment(.center)
-                            .lineLimit(3)
+
+                        HStack(spacing: 8) {
+                            Text(playlist.ownerName)
+                            Text("·")
+                            Text("\(playlist.trackCount) tracks")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                        if !playlist.description.isEmpty {
+                            Text(playlist.description)
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    Button {
+                        viewModel.openSpotifyPlaylist(playlist)
+                        dismiss()
+                    } label: {
+                        Label("Open in Spotify", systemImage: "arrow.up.right.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(.green.gradient)
+                            .clipShape(.rect(cornerRadius: 14))
+                    }
+                    .padding(.horizontal)
+
+                    if viewModel.isLoadingSpotifyPlaylistTracks {
+                        ProgressView()
+                            .tint(.green)
+                            .padding(.vertical, 20)
+                    } else if !viewModel.spotifyPlaylistTracks.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(viewModel.spotifyPlaylistTracks.count) tracks")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .padding(.horizontal)
+
+                            ForEach(viewModel.spotifyPlaylistTracks) { track in
+                                SpotifyTrackRow(
+                                    track: track,
+                                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
+                                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                                    onPlay: { viewModel.playSpotifyPreview(track) },
+                                    onOpen: { viewModel.openSpotifyTrack(track) }
+                                )
+                                .padding(.horizontal)
+                            }
+                        }
                     }
                 }
-                .padding(.horizontal)
-
-                Button {
-                    viewModel.openSpotifyPlaylist(playlist)
-                    dismiss()
-                } label: {
-                    Label("Open in Spotify", systemImage: "waveform.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(.green.gradient)
-                        .clipShape(.rect(cornerRadius: 14))
-                }
-                .padding(.horizontal)
-
-                Spacer()
+                .padding(.top, 12)
+                .padding(.bottom, 24)
             }
-            .padding(.top, 12)
+            .navigationTitle("Playlist")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .task {
+                await viewModel.loadSpotifyPlaylistTracks(playlist)
             }
         }
     }
@@ -3143,6 +3319,213 @@ private struct LibrarySongRow: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+private struct SpotifyNewReleaseCard: View {
+    let album: SpotifyAlbumResult
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let imageURL = album.imageURL, let url = URL(string: imageURL) {
+                    Color(.tertiarySystemFill)
+                        .frame(width: 150, height: 150)
+                        .overlay {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image {
+                                    image.resizable().aspectRatio(contentMode: .fill)
+                                } else {
+                                    spotifyPlaceholder
+                                }
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        .clipShape(.rect(cornerRadii: .init(topLeading: 14, bottomLeading: 0, bottomTrailing: 0, topTrailing: 14)))
+                } else {
+                    spotifyPlaceholder
+                        .frame(width: 150, height: 150)
+                        .clipShape(.rect(cornerRadii: .init(topLeading: 14, bottomLeading: 0, bottomTrailing: 0, topTrailing: 14)))
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(album.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .frame(minHeight: 32, alignment: .top)
+
+                    Text(album.artist)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .frame(width: 150)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var spotifyPlaceholder: some View {
+        LinearGradient(colors: [.orange.opacity(0.5), .orange.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                Image(systemName: "music.note")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+    }
+}
+
+private struct SpotifyCategoryTile: View {
+    let category: SpotifyCategoryResult
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 6) {
+                if let iconURL = category.iconURL, let url = URL(string: iconURL) {
+                    Color(.tertiarySystemFill)
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image {
+                                    image.resizable().aspectRatio(contentMode: .fill)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        .clipShape(.rect(cornerRadius: 12))
+                } else {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(.green.opacity(0.15))
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay {
+                            Image(systemName: "music.note.list")
+                                .font(.title3)
+                                .foregroundStyle(.green)
+                        }
+                }
+
+                Text(category.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SpotifyCategoryDetailSheet: View {
+    let category: SpotifyCategoryResult
+    let viewModel: MusicViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedPlaylist: SpotifyPlaylistResult?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    if let iconURL = category.iconURL, let url = URL(string: iconURL) {
+                        Color(.tertiarySystemFill)
+                            .frame(height: 160)
+                            .overlay {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().aspectRatio(contentMode: .fill)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                            }
+                            .clipShape(.rect(cornerRadius: 20))
+                            .padding(.horizontal)
+                    } else {
+                        RoundedRectangle(cornerRadius: 20)
+                            .fill(LinearGradient(colors: [.green.opacity(0.6), .green.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(height: 160)
+                            .overlay {
+                                Image(systemName: "square.grid.2x2.fill")
+                                    .font(.system(size: 40))
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal)
+                    }
+
+                    Text(category.name)
+                        .font(.title3.bold())
+
+                    if viewModel.isLoadingSpotifyCategoryPlaylists {
+                        ProgressView()
+                            .tint(.green)
+                            .padding(.vertical, 20)
+                    } else if !viewModel.spotifyCategoryPlaylists.isEmpty {
+                        LazyVGrid(columns: [
+                            GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12)
+                        ], spacing: 14) {
+                            ForEach(viewModel.spotifyCategoryPlaylists) { playlist in
+                                SpotifyBrowseCard(playlist: playlist) {
+                                    selectedPlaylist = playlist
+                                }
+                            }
+                        }
+                        .padding(.horizontal)
+                    } else {
+                        VStack(spacing: 10) {
+                            Image(systemName: "music.note.list")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.quaternary)
+                            Text("No playlists found")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 32)
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 24)
+            }
+            .navigationTitle("Category")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $selectedPlaylist) { playlist in
+                SpotifyPlaylistDetailSheet(playlist: playlist, viewModel: viewModel)
+                    .presentationDetents([.medium, .large])
+                    .presentationContentInteraction(.scrolls)
+            }
+            .task {
+                await viewModel.loadSpotifyCategoryPlaylists(category)
+            }
+        }
+    }
+}
+
+nonisolated struct SpotifyGenreChip: Identifiable, Sendable {
+    let id: String
+    let label: String
+    let icon: String
+    let query: String
+
+    static let genres: [SpotifyGenreChip] = [
+        SpotifyGenreChip(id: "s_lofi", label: "Lo-Fi", icon: "headphones", query: "lofi hip hop beats"),
+        SpotifyGenreChip(id: "s_study", label: "Study", icon: "book.fill", query: "study music focus"),
+        SpotifyGenreChip(id: "s_chill", label: "Chill", icon: "leaf.fill", query: "chill vibes relaxing"),
+        SpotifyGenreChip(id: "s_piano", label: "Piano", icon: "pianokeys", query: "piano instrumental calm"),
+        SpotifyGenreChip(id: "s_jazz", label: "Jazz", icon: "music.quarternote.3", query: "jazz cafe smooth"),
+        SpotifyGenreChip(id: "s_ambient", label: "Ambient", icon: "cloud.fill", query: "ambient soundscape"),
+        SpotifyGenreChip(id: "s_classical", label: "Classical", icon: "pianokeys.inverse", query: "classical focus study"),
+        SpotifyGenreChip(id: "s_rain", label: "Rain", icon: "cloud.rain.fill", query: "rain sounds sleep"),
+        SpotifyGenreChip(id: "s_edm", label: "EDM", icon: "waveform", query: "edm electronic dance"),
+        SpotifyGenreChip(id: "s_indie", label: "Indie", icon: "guitars.fill", query: "indie chill acoustic"),
+    ]
 }
 
 private struct MusicServiceRow: View {
