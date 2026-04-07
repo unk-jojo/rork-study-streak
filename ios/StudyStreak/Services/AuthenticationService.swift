@@ -107,8 +107,8 @@ class AuthenticationService {
         }
     }
 
-    func signInWithApple(authorization: ASAuthorization) {
-        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else { return }
+    func signInWithApple(authorization: ASAuthorization) -> Result<Void, AuthError> {
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else { return .failure(.unknown) }
 
         let userId = credential.user
         let fullName = [credential.fullName?.givenName, credential.fullName?.familyName]
@@ -117,11 +117,16 @@ class AuthenticationService {
         let email = credential.email
 
         let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
+        let resolvedEmail = email ?? existingUser?.email
+
+        if let resolvedEmail, !Self.isStudentEmail(resolvedEmail) {
+            return .failure(.notStudentEmail)
+        }
 
         let user = AppUser(
             id: userId,
             displayName: fullName.isEmpty ? (existingUser?.displayName ?? "Student") : fullName,
-            email: email ?? existingUser?.email,
+            email: resolvedEmail,
             photoURL: nil,
             authProvider: .apple,
             createdAt: existingUser?.createdAt ?? Date(),
@@ -130,6 +135,7 @@ class AuthenticationService {
 
         resetLoginAttempts()
         saveUser(user)
+        return .success(())
     }
 
     func signInWithEmail(email: String, password: String, isNewAccount: Bool) -> Result<Void, AuthError> {
@@ -138,6 +144,7 @@ class AuthenticationService {
         let sanitizedEmail = sanitizeEmail(email)
         guard sanitizedEmail.count <= maxEmailLength else { return .failure(.invalidEmail) }
         guard isValidEmail(sanitizedEmail) else { return .failure(.invalidEmail) }
+        guard Self.isStudentEmail(sanitizedEmail) else { return .failure(.notStudentEmail) }
         guard password.count >= 8 else { return .failure(.weakPassword) }
         guard password.count <= maxPasswordLength else { return .failure(.weakPassword) }
 
@@ -208,18 +215,24 @@ class AuthenticationService {
         }
     }
 
-    func signInWithGoogle(user gidUser: GIDGoogleUser) {
+    func signInWithGoogle(user gidUser: GIDGoogleUser) -> Result<Void, AuthError> {
         let userId = gidUser.userID ?? UUID().uuidString
         let fullName = gidUser.profile?.name ?? "Student"
         let email = gidUser.profile?.email
         let photoURL = gidUser.profile?.imageURL(withDimension: 200)?.absoluteString
+
+        let resolvedEmail = email ?? keychain.loadCodable(for: userKey, as: AppUser.self)?.email
+
+        if let resolvedEmail, !Self.isStudentEmail(resolvedEmail) {
+            return .failure(.notStudentEmail)
+        }
 
         let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
 
         let user = AppUser(
             id: userId,
             displayName: fullName.isEmpty ? (existingUser?.displayName ?? "Student") : fullName,
-            email: email ?? existingUser?.email,
+            email: resolvedEmail,
             photoURL: photoURL,
             authProvider: .google,
             createdAt: existingUser?.createdAt ?? Date(),
@@ -228,20 +241,10 @@ class AuthenticationService {
 
         resetLoginAttempts()
         saveUser(user)
+        return .success(())
     }
 
-    func signInAsGuest() {
-        let user = AppUser(
-            id: UUID().uuidString,
-            displayName: "Student",
-            email: nil,
-            photoURL: nil,
-            authProvider: .guest,
-            createdAt: Date(),
-            lastLoginAt: Date()
-        )
-        saveUser(user)
-    }
+
 
     func signOut() {
         currentUser = nil
@@ -397,6 +400,52 @@ class AuthenticationService {
         return email.range(of: pattern, options: .regularExpression) != nil
     }
 
+    static func isStudentEmail(_ email: String) -> Bool {
+        let lowered = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let studentDomains = [
+            ".edu",
+            ".edu.au",
+            ".edu.br",
+            ".edu.cn",
+            ".edu.co",
+            ".edu.eg",
+            ".edu.hk",
+            ".edu.in",
+            ".edu.mx",
+            ".edu.my",
+            ".edu.ng",
+            ".edu.ph",
+            ".edu.pk",
+            ".edu.sg",
+            ".edu.tr",
+            ".edu.tw",
+            ".edu.za",
+            ".ac.uk",
+            ".ac.jp",
+            ".ac.kr",
+            ".ac.nz",
+            ".ac.za",
+            ".ac.in",
+            ".ac.id",
+            ".ac.th",
+            ".ac.il",
+            ".ac.ir",
+            ".ac.at",
+            ".ac.be",
+            ".ac.ke",
+            ".ac.tz",
+            ".ac.ug",
+            ".uni-",
+            ".college",
+            ".school",
+            ".student.",
+            ".stu.",
+        ]
+        guard let atIndex = lowered.lastIndex(of: "@") else { return false }
+        let domain = String(lowered[atIndex...])
+        return studentDomains.contains { domain.contains($0) }
+    }
+
     private func timingSafeCompare(_ a: String, _ b: String) -> Bool {
         guard a.count == b.count else { return false }
         let aBytes = Array(a.utf8)
@@ -524,12 +573,14 @@ class AuthenticationService {
         case userNotFound
         case accountLocked
         case emailAlreadyInUse
+        case notStudentEmail
         case samePassword
         case unknown
 
         nonisolated var errorDescription: String? {
             switch self {
             case .invalidEmail: return "Please enter a valid email address."
+            case .notStudentEmail: return "Only student or college emails (.edu, .ac.uk, etc.) are allowed. Please use your school email."
             case .weakPassword: return "Password needs at least 8 characters with uppercase, lowercase, and a number."
             case .invalidCredentials: return "Incorrect email or password."
             case .userNotFound: return "No account found with that email."

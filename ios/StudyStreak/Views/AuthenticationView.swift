@@ -120,7 +120,7 @@ struct AuthenticationView: View {
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.primary)
 
-                Text(viewModel.isSignUp ? "Create your account" : "Welcome back")
+                Text(viewModel.isSignUp ? "Create your student account" : "Welcome back, student")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -236,8 +236,21 @@ struct AuthenticationView: View {
                         .padding(.leading, 4)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+
+                    if viewModel.showStudentEmailWarning {
+                        HStack(spacing: 4) {
+                            Image(systemName: "graduationcap.fill")
+                                .font(.system(size: 10))
+                            Text("Use your student or college email (.edu, .ac.uk, etc.)")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(.orange)
+                        .padding(.leading, 4)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
                 .animation(.snappy(duration: 0.25), value: viewModel.showEmailWarning)
+                .animation(.snappy(duration: 0.25), value: viewModel.showStudentEmailWarning)
 
                 StyledSecureField(
                     icon: "lock.fill",
@@ -486,19 +499,15 @@ struct AuthenticationView: View {
     }
 
     private var guestOption: some View {
-        Button {
-            viewModel.signInAsGuest()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "person.crop.circle.dashed")
-                    .font(.system(size: 15, weight: .medium))
-                Text("Continue as Guest")
-                    .font(.subheadline.weight(.medium))
-            }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+        HStack(spacing: 6) {
+            Image(systemName: "graduationcap.fill")
+                .font(.system(size: 13))
+            Text("Student or college email required")
+                .font(.subheadline.weight(.medium))
         }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
         .opacity(showContent ? 1 : 0)
     }
 

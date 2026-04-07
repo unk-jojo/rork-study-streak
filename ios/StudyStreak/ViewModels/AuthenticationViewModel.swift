@@ -47,6 +47,14 @@ class AuthenticationViewModel {
         !email.isEmpty && email.contains("@") && !isEmailValid
     }
 
+    var isStudentEmail: Bool {
+        AuthenticationService.isStudentEmail(email)
+    }
+
+    var showStudentEmailWarning: Bool {
+        isEmailValid && !isStudentEmail
+    }
+
     var passwordsMatch: Bool {
         !confirmPassword.isEmpty && password == confirmPassword
     }
@@ -128,7 +136,13 @@ class AuthenticationViewModel {
     func handleAppleSignIn(_ result: Result<ASAuthorization, Error>) {
         switch result {
         case .success(let authorization):
-            authService.signInWithApple(authorization: authorization)
+            let signInResult = authService.signInWithApple(authorization: authorization)
+            switch signInResult {
+            case .success:
+                clearFields()
+            case .failure(let error):
+                showErrorMessage(error.localizedDescription)
+            }
         case .failure:
             showErrorMessage("Sign in with Apple failed. Please try again.")
         }
@@ -154,8 +168,13 @@ class AuthenticationViewModel {
         Task {
             do {
                 let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController)
-                authService.signInWithGoogle(user: result.user)
-                clearFields()
+                let signInResult = authService.signInWithGoogle(user: result.user)
+                switch signInResult {
+                case .success:
+                    clearFields()
+                case .failure(let authError):
+                    showErrorMessage(authError.localizedDescription)
+                }
             } catch {
                 let nsError = error as NSError
                 if nsError.code == GIDSignInError.canceled.rawValue {
@@ -176,7 +195,7 @@ class AuthenticationViewModel {
         Task {
             do {
                 let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-                authService.signInWithGoogle(user: user)
+                let _ = authService.signInWithGoogle(user: user)
             } catch {}
         }
     }
@@ -185,9 +204,7 @@ class AuthenticationViewModel {
         GIDSignIn.sharedInstance.disconnect(completion: nil)
     }
 
-    func signInAsGuest() {
-        authService.signInAsGuest()
-    }
+
 
     func signOut() {
         GIDSignIn.sharedInstance.signOut()
