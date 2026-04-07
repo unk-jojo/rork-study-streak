@@ -91,10 +91,25 @@ class BrightspaceViewModel {
     // MARK: - Web Login (Cookie-Based)
 
     func startWebLogin() {
-        guard hasInstitutionURL else {
+        let trimmed = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
             signInError = "Please enter your institution's Brightspace URL."
             return
         }
+
+        var cleaned = trimmed
+        if cleaned.hasPrefix("https://") { cleaned = String(cleaned.dropFirst(8)) }
+        if cleaned.hasPrefix("http://") { cleaned = String(cleaned.dropFirst(7)) }
+        while cleaned.hasSuffix("/") { cleaned = String(cleaned.dropLast()) }
+        if cleaned.hasSuffix("/d2l") { cleaned = String(cleaned.dropLast(4)) }
+        if cleaned.hasSuffix("/d2l/login") { cleaned = String(cleaned.dropLast(10)) }
+
+        if !cleaned.contains(".") {
+            signInError = "That doesn't look like a valid URL. It should look like: myschool.brightspace.com"
+            return
+        }
+
+        institutionURL = cleaned
         saveInstitutionURL()
         signInError = nil
         sessionExpired = false

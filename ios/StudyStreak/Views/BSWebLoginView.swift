@@ -10,6 +10,8 @@ struct BSWebLoginView: View {
     @State private var pageTitle: String = "Sign In"
     @State private var loadProgress: Double = 0
     @State private var retryToken: UUID = UUID()
+    @State private var showHelp: Bool = false
+    @State private var loginDetected: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -20,63 +22,127 @@ struct BSWebLoginView: View {
                     pageTitle: $pageTitle,
                     errorMessage: $errorMessage,
                     loadProgress: $loadProgress,
+                    loginDetected: $loginDetected,
                     onLoginSuccess: onLoginSuccess,
                     retryToken: retryToken
                 )
 
-                if isLoading && errorMessage == nil {
-                    VStack(spacing: 16) {
+                if isLoading && errorMessage == nil && !loginDetected {
+                    VStack(spacing: 20) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.orange.opacity(0.1))
+                                .frame(width: 80, height: 80)
+
+                            ProgressView()
+                                .controlSize(.large)
+                                .tint(.orange)
+                        }
+
+                        VStack(spacing: 6) {
+                            Text("Connecting to Brightspace")
+                                .font(.subheadline.weight(.semibold))
+
+                            Text(cleanDisplayURL)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
                         ProgressView(value: loadProgress)
                             .progressViewStyle(.linear)
                             .tint(.orange)
                             .frame(width: 200)
-
-                        Text("Connecting to Brightspace...")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        Text(cleanDisplayURL)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.ultraThinMaterial)
                 }
 
-                if let error = errorMessage {
-                    VStack(spacing: 20) {
-                        Image(systemName: "wifi.exclamationmark")
-                            .font(.system(size: 44))
-                            .foregroundStyle(.orange)
+                if loginDetected {
+                    VStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.green.opacity(0.12))
+                                .frame(width: 80, height: 80)
 
-                        Text("Connection Error")
-                            .font(.title3.bold())
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 40))
+                                .foregroundStyle(.green)
+                                .symbolEffect(.bounce, options: .nonRepeating)
+                        }
 
-                        Text(error)
+                        Text("Login Successful!")
+                            .font(.headline)
+
+                        Text("Syncing your courses...")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
 
-                        Button {
-                            errorMessage = nil
-                            isLoading = true
-                            retryToken = UUID()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.clockwise")
-                                Text("Try Again")
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.green)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.ultraThinMaterial)
+                    .transition(.opacity)
+                }
+
+                if let error = errorMessage {
+                    VStack(spacing: 24) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.orange.opacity(0.12))
+                                .frame(width: 80, height: 80)
+
+                            Image(systemName: "wifi.exclamationmark")
+                                .font(.system(size: 36))
+                                .foregroundStyle(.orange)
+                        }
+
+                        VStack(spacing: 8) {
+                            Text("Connection Error")
+                                .font(.title3.bold())
+
+                            Text(error)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 32)
+                        }
+
+                        VStack(spacing: 12) {
+                            Button {
+                                errorMessage = nil
+                                isLoading = true
+                                retryToken = UUID()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.clockwise")
+                                    Text("Try Again")
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(Color.orange.gradient)
+                                .clipShape(.rect(cornerRadius: 12))
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 12)
-                            .background(Color.orange.gradient)
-                            .clipShape(Capsule())
+                            .padding(.horizontal, 40)
+
+                            Button {
+                                showHelp = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "questionmark.circle")
+                                    Text("Troubleshoot")
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            }
                         }
 
                         VStack(spacing: 4) {
-                            Text("Make sure you're using the correct URL:")
+                            Text("Trying to connect to:")
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                             Text(cleanDisplayURL)
@@ -94,6 +160,29 @@ struct BSWebLoginView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onDismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !loginDetected && errorMessage == nil {
+                        Menu {
+                            Button {
+                                errorMessage = nil
+                                isLoading = true
+                                retryToken = UUID()
+                            } label: {
+                                Label("Reload", systemImage: "arrow.clockwise")
+                            }
+                            Button {
+                                showHelp = true
+                            } label: {
+                                Label("Help", systemImage: "questionmark.circle")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showHelp) {
+                BSLoginHelpSheet()
             }
         }
     }
@@ -106,12 +195,81 @@ struct BSWebLoginView: View {
     }
 }
 
+struct BSLoginHelpSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Check your URL", systemImage: "link")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Make sure you're using the exact URL your school provides for Brightspace. It usually looks like:\nmyschool.brightspace.com")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Check your internet", systemImage: "wifi")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Ensure you have a stable internet connection. Try switching between Wi-Fi and cellular data.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("VPN or campus network", systemImage: "lock.shield")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Some schools require you to be on campus Wi-Fi or connected to a VPN to access Brightspace.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("SSO / Single Sign-On", systemImage: "person.badge.key")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Your school may use a separate login page (like Microsoft or Google). This is normal — sign in as you would on a computer.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Common Issues")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("If you're still having trouble, try signing in to Brightspace on your school's website first, then come back here and try again.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Still not working?")
+                }
+            }
+            .navigationTitle("Login Help")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 struct BSWebViewRepresentable: UIViewRepresentable {
     let institutionURL: String
     @Binding var isLoading: Bool
     @Binding var pageTitle: String
     @Binding var errorMessage: String?
     @Binding var loadProgress: Double
+    @Binding var loginDetected: Bool
     let onLoginSuccess: ([HTTPCookie]) -> Void
     let retryToken: UUID
 
@@ -122,6 +280,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
@@ -133,6 +293,17 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             }
         }
 
+        context.coordinator.titleObservation = webView.observe(\.title) { webView, _ in
+            Task { @MainActor in
+                if let title = webView.title, !title.isEmpty,
+                   !title.lowercased().contains("error"),
+                   !title.contains("404"),
+                   !title.lowercased().contains("not found") {
+                    self.pageTitle = title
+                }
+            }
+        }
+
         loadURL(in: webView)
         return webView
     }
@@ -141,6 +312,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         if context.coordinator.lastRetryToken != retryToken {
             context.coordinator.lastRetryToken = retryToken
             context.coordinator.hasDetectedLogin = false
+            context.coordinator.navigationCount = 0
             loadURL(in: uiView)
         }
     }
@@ -154,13 +326,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             cleanURL = String(cleanURL.dropLast())
         }
 
-        let loginURLs = [
-            "\(cleanURL)/d2l/login",
-            "\(cleanURL)/d2l/lp/auth/login/login.d2l",
-            cleanURL
-        ]
-
-        if let url = URL(string: loginURLs[0]) {
+        if let url = URL(string: "\(cleanURL)/d2l/login") {
             webView.load(URLRequest(url: url))
         }
     }
@@ -170,7 +336,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         var hasDetectedLogin = false
         var lastRetryToken: UUID?
         var progressObservation: NSKeyValueObservation?
-        private var loginCheckCount = 0
+        var titleObservation: NSKeyValueObservation?
+        var navigationCount = 0
 
         init(parent: BSWebViewRepresentable) {
             self.parent = parent
@@ -178,6 +345,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
 
         deinit {
             progressObservation?.invalidate()
+            titleObservation?.invalidate()
         }
 
         nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -190,31 +358,26 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in
                 parent.isLoading = false
-
-                if let title = webView.title, !title.isEmpty, !title.contains("Error"), !title.contains("404") {
-                    parent.pageTitle = title
-                }
+                navigationCount += 1
 
                 guard !hasDetectedLogin else { return }
                 guard let url = webView.url else { return }
                 let urlString = url.absoluteString.lowercased()
 
-                let loginPages = ["/d2l/login", "/d2l/lp/auth/", "login.d2l", "saml", "adfs", "shibboleth", "cas/login", "idp/profile"]
+                let loginPages = ["/d2l/login", "/d2l/lp/auth/", "login.d2l", "saml", "adfs", "shibboleth", "cas/login", "idp/profile", "oauth2/authorize", "microsoftonline.com", "login.microsoftonline", "accounts.google.com"]
                 let isOnLoginPage = loginPages.contains { urlString.contains($0) }
 
-                let homePaths = ["/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/", "/d2l/ep/"]
+                let homePaths = ["/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/", "/d2l/ep/", "/d2l/my"]
                 let isOnHome = homePaths.contains { urlString.contains($0) }
 
-                let isLoggedIn = isOnHome || (urlString.contains("/d2l/") && !isOnLoginPage)
+                let isLoggedIn = isOnHome || (urlString.contains("/d2l/") && !isOnLoginPage && navigationCount >= 2)
 
                 if isLoggedIn {
-                    loginCheckCount += 1
-                    if loginCheckCount >= 1 {
-                        hasDetectedLogin = true
-                        extractAndSaveCookies(from: webView)
+                    hasDetectedLogin = true
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        parent.loginDetected = true
                     }
-                } else {
-                    loginCheckCount = 0
+                    extractAndSaveCookies(from: webView)
                 }
             }
         }
@@ -224,7 +387,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 let relevantCookies = cookies.filter { cookie in
                     let name = cookie.name.lowercased()
                     return name.contains("d2l") || name.contains("session") || name.contains("auth") ||
-                           name.contains("bnes") || name.contains(".aspxauth") || name.contains("__requestverificationtoken")
+                           name.contains("bnes") || name.contains(".aspxauth") || name.contains("__requestverificationtoken") ||
+                           name.contains("saml") || name.contains("sso")
                 }
 
                 let cookiesToSave = relevantCookies.isEmpty ? cookies : relevantCookies
@@ -234,6 +398,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 }
 
                 Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
                     self.parent.onLoginSuccess(cookiesToSave)
                 }
             }
@@ -243,18 +408,21 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             Task { @MainActor in
                 parent.isLoading = false
                 let nsError = error as NSError
-                if nsError.code != NSURLErrorCancelled {
-                    if nsError.code == NSURLErrorNotConnectedToInternet {
-                        parent.errorMessage = "No internet connection. Please check your connection and try again."
-                    } else if nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorDNSLookupFailed {
-                        parent.errorMessage = "Could not find this Brightspace server. Please double-check your institution URL."
-                    } else if nsError.code == NSURLErrorTimedOut {
-                        parent.errorMessage = "Connection timed out. The server may be slow or unreachable."
-                    } else if nsError.code == NSURLErrorServerCertificateUntrusted || nsError.code == NSURLErrorSecureConnectionFailed {
-                        parent.errorMessage = "Secure connection failed. The server's certificate could not be verified."
-                    } else {
-                        parent.errorMessage = "Could not connect to Brightspace. Please check the URL and try again."
-                    }
+                guard nsError.code != NSURLErrorCancelled else { return }
+
+                switch nsError.code {
+                case NSURLErrorNotConnectedToInternet:
+                    parent.errorMessage = "No internet connection. Check your connection and try again."
+                case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                    parent.errorMessage = "Could not find this Brightspace server. Double-check your institution URL — it should look like \"myschool.brightspace.com\"."
+                case NSURLErrorTimedOut:
+                    parent.errorMessage = "Connection timed out. The server may be slow or temporarily unavailable."
+                case NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed:
+                    parent.errorMessage = "Secure connection failed. Your school's server certificate could not be verified."
+                case NSURLErrorNetworkConnectionLost:
+                    parent.errorMessage = "Connection was lost. Please check your network and try again."
+                default:
+                    parent.errorMessage = "Could not connect to Brightspace. Please verify the URL and try again.\n\nError: \(nsError.localizedDescription)"
                 }
             }
         }

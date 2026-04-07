@@ -121,6 +121,14 @@ class BrightspaceService: NSObject {
     // MARK: - Cookie-Based Auth
 
     func saveCookieLogin(cookies: [HTTPCookie]) {
+        if let baseURL = institutionBaseURL, let url = URL(string: baseURL) {
+            if let existingCookies = HTTPCookieStorage.shared.cookies(for: url) {
+                for cookie in existingCookies {
+                    HTTPCookieStorage.shared.deleteCookie(cookie)
+                }
+            }
+        }
+
         for cookie in cookies {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
@@ -323,6 +331,8 @@ class BrightspaceService: NSObject {
         var request = URLRequest(url: requestURL)
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.httpShouldHandleCookies = true
 
         if let cookies = HTTPCookieStorage.shared.cookies(for: requestURL) {
             let headers = HTTPCookie.requestHeaderFields(with: cookies)
@@ -344,10 +354,19 @@ class BrightspaceService: NSObject {
 
             if httpResponse.statusCode == 302 || httpResponse.statusCode == 301 {
                 if let location = httpResponse.value(forHTTPHeaderField: "Location"),
-                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") {
+                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") || location.contains("saml") || location.contains("adfs") {
                     database.setBool(false, forKey: "bs_cookie_logged_in")
                     throw BrightspaceError.sessionExpired
                 }
+            }
+
+            if let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type"),
+               contentType.contains("text/html"),
+               let html = String(data: data, encoding: .utf8),
+               (html.contains("/d2l/login") || html.contains("login-form") || html.contains("loginForm")),
+               !url.contains("/d2l/login") {
+                database.setBool(false, forKey: "bs_cookie_logged_in")
+                throw BrightspaceError.sessionExpired
             }
 
             return (data, httpResponse)
@@ -532,6 +551,7 @@ class BrightspaceService: NSObject {
         tokenExpiry = nil
         database.removeValue(forKey: tokenExpiryKey)
         database.setBool(false, forKey: "bs_cookie_logged_in")
+        database.removeValue(forKey: cookieDataKey)
 
         if let baseURL = institutionBaseURL, let url = URL(string: baseURL) {
             if let cookies = HTTPCookieStorage.shared.cookies(for: url) {
@@ -541,8 +561,13 @@ class BrightspaceService: NSObject {
             }
         }
 
+        let dataTypes: Set<String> = [
+            WKWebsiteDataTypeCookies,
+            WKWebsiteDataTypeSessionStorage,
+            WKWebsiteDataTypeLocalStorage
+        ]
         WKWebsiteDataStore.default().removeData(
-            ofTypes: [WKWebsiteDataTypeCookies, WKWebsiteDataTypeSessionStorage],
+            ofTypes: dataTypes,
             modifiedSince: .distantPast
         ) {}
     }
