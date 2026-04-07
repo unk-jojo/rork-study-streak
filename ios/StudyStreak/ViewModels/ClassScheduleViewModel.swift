@@ -112,18 +112,21 @@ class ClassScheduleViewModel {
     func addClass(_ classPeriod: ClassPeriod) {
         classes.append(classPeriod)
         saveClasses()
+        NotificationService.shared.scheduleClassReminders(classes: classes)
     }
 
     func updateClass(_ classPeriod: ClassPeriod) {
         if let index = classes.firstIndex(where: { $0.id == classPeriod.id }) {
             classes[index] = classPeriod
             saveClasses()
+            NotificationService.shared.scheduleClassReminders(classes: classes)
         }
     }
 
     func deleteClass(_ classPeriod: ClassPeriod) {
         classes.removeAll { $0.id == classPeriod.id }
         saveClasses()
+        NotificationService.shared.scheduleClassReminders(classes: classes)
     }
 
     func addExam(_ exam: Exam) {
@@ -132,21 +135,25 @@ class ClassScheduleViewModel {
         if exam.isReminderSet {
             scheduleExamReminder(for: exam)
         }
+        NotificationService.shared.scheduleExamReminder(exam: exam)
     }
 
     func updateExam(_ exam: Exam) {
         if let index = exams.firstIndex(where: { $0.id == exam.id }) {
             cancelExamReminder(for: exams[index])
+            NotificationService.shared.cancelExamReminder(examId: exams[index].id)
             exams[index] = exam
             saveExams()
             if exam.isReminderSet {
                 scheduleExamReminder(for: exam)
             }
+            NotificationService.shared.scheduleExamReminder(exam: exam)
         }
     }
 
     func deleteExam(_ exam: Exam) {
         cancelExamReminder(for: exam)
+        NotificationService.shared.cancelExamReminder(examId: exam.id)
         exams.removeAll { $0.id == exam.id }
         saveExams()
     }

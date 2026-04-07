@@ -480,8 +480,8 @@ struct MoreView: View {
             MoreSectionHeader(title: "Notifications", icon: "bell.badge.fill", color: .red)
 
             VStack(spacing: 0) {
-                MoreListNavLink(icon: "bell.fill", title: "Teacher Posts", subtitle: "Get notified when teachers post", color: .red) {
-                    TeacherNotificationSettingsView()
+                MoreListNavLink(icon: "bell.badge.fill", title: "Notification Settings", subtitle: "Study, exams, classes & more", color: .red) {
+                    NotificationSettingsView()
                 }
             }
             .background(Color(.secondarySystemGroupedBackground))

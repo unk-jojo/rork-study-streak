@@ -23,6 +23,7 @@ struct StudyStreakTrackerApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = notificationDelegate
+        NotificationService.shared.registerCategories()
     }
 
     var body: some Scene {
@@ -50,6 +51,8 @@ struct StudyStreakTrackerApp: App {
                 }
                 .task {
                     await AsyncStorageService.shared.clearExpired()
+                    let _ = await NotificationService.shared.requestPermission()
+                    NotificationService.shared.setupAllNotifications()
                 }
         }
     }

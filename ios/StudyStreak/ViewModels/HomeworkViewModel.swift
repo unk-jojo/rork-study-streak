@@ -231,6 +231,12 @@ class HomeworkViewModel {
         if assignment.reminderEnabled, let reminderDate = assignment.reminderDate {
             scheduleReminder(for: assignment, at: reminderDate)
         }
+        NotificationService.shared.scheduleHomeworkDueNotification(
+            id: assignment.id,
+            title: assignment.title,
+            className: assignment.className,
+            dueDate: assignment.dueDate
+        )
     }
 
     func updateAssignment(_ assignment: Assignment) {
@@ -243,6 +249,13 @@ class HomeworkViewModel {
         if assignment.reminderEnabled, let reminderDate = assignment.reminderDate {
             scheduleReminder(for: assignment, at: reminderDate)
         }
+        NotificationService.shared.cancelHomeworkNotification(id: assignment.id)
+        NotificationService.shared.scheduleHomeworkDueNotification(
+            id: assignment.id,
+            title: assignment.title,
+            className: assignment.className,
+            dueDate: assignment.dueDate
+        )
     }
 
     func toggleCompletion(_ assignment: Assignment) {
@@ -286,6 +299,7 @@ class HomeworkViewModel {
 
     func deleteAssignment(_ assignment: Assignment) {
         removeReminder(for: assignment.id)
+        NotificationService.shared.cancelHomeworkNotification(id: assignment.id)
         assignments.removeAll { $0.id == assignment.id }
         saveAssignments()
     }

@@ -161,10 +161,12 @@ class ExamCountdownViewModel {
     func addExam(_ exam: Exam) {
         exams.append(exam)
         saveExams()
+        NotificationService.shared.scheduleExamReminder(exam: exam)
     }
 
     func updateExam(_ exam: Exam) {
         guard let index = exams.firstIndex(where: { $0.id == exam.id }) else { return }
+        NotificationService.shared.cancelExamReminder(examId: exams[index].id)
         exams[index].title = exam.title
         exams[index].subjectName = exam.subjectName
         exams[index].date = exam.date
@@ -176,9 +178,11 @@ class ExamCountdownViewModel {
         exams[index].reminderMinutesBefore = exam.reminderMinutesBefore
         exams[index].isReminderSet = exam.isReminderSet
         saveExams()
+        NotificationService.shared.scheduleExamReminder(exam: exams[index])
     }
 
     func deleteExam(_ exam: Exam) {
+        NotificationService.shared.cancelExamReminder(examId: exam.id)
         exams.removeAll { $0.id == exam.id }
         saveExams()
     }
