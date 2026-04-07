@@ -16,6 +16,9 @@ struct CourseDetailView: View {
     @State private var assignmentFilter: AssignmentFilter = .all
     @State private var selectedWork: GCCourseWork?
     @State private var selectedTopicFilter: String?
+    @State private var showSubmissionSheet: Bool = false
+    @State private var submitWork: GCCourseWork?
+    @State private var classroomViewModel = GoogleClassroomViewModel()
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -124,11 +127,27 @@ struct CourseDetailView: View {
                 work: work,
                 submission: submissions[work.id],
                 courseName: course.name,
-                courseColor: courseColor
+                courseColor: courseColor,
+                onSubmit: {
+                    selectedWork = nil
+                    submitWork = work
+                }
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationContentInteraction(.scrolls)
+        }
+        .sheet(item: $submitWork) { work in
+            HomeworkSubmissionView(
+                courseId: course.id,
+                courseWorkId: work.id,
+                courseWorkTitle: work.title,
+                courseName: course.name,
+                submission: submissions[work.id],
+                viewModel: classroomViewModel
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .onAppear {
             withAnimation(.spring(duration: 0.5)) { appeared = true }
@@ -776,6 +795,7 @@ private struct AssignmentDetailSheet: View {
     let submission: GCStudentSubmission?
     let courseName: String
     let courseColor: Color
+    var onSubmit: (() -> Void)? = nil
 
     private var urgency: WorkUrgency {
         guard let due = work.dueAsDate else { return .none }
@@ -1022,6 +1042,32 @@ private struct AssignmentDetailSheet: View {
 
     private var actionsSection: some View {
         VStack(spacing: 10) {
+            if !(submission?.isCompleted ?? false) {
+                Button {
+                    onSubmit?()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.body)
+                        Text("Submit Homework")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .background(
+                        LinearGradient(
+                            colors: [.green, .green.opacity(0.85)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .clipShape(.rect(cornerRadius: 14))
+                }
+            }
+
             if let link = work.alternateLink, let url = URL(string: link) {
                 Link(destination: url) {
                     HStack(spacing: 10) {

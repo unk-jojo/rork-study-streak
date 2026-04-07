@@ -653,6 +653,10 @@ class GoogleClassroomViewModel {
         return (totalGrade / totalMax) * 100
     }
 
+    var isSubmitting: Bool = false
+    var submissionError: String?
+    var submissionSuccess: Bool = false
+
     var courseSearchText: String = ""
 
     var filteredCourses: [GCCourse] {
@@ -690,6 +694,89 @@ class GoogleClassroomViewModel {
             results.append(CourseAverage(courseId: course.id, name: course.name, average: avg, color: color))
         }
         return results.sorted { $0.average > $1.average }
+    }
+
+    func addAttachmentAndTurnIn(courseId: String, courseWorkId: String, submissionId: String, linkURL: String, linkTitle: String?) async {
+        isSubmitting = true
+        submissionError = nil
+        submissionSuccess = false
+        defer { isSubmitting = false }
+
+        do {
+            if !linkURL.isEmpty {
+                _ = try await service.addLinkAttachment(
+                    courseId: courseId,
+                    courseWorkId: courseWorkId,
+                    submissionId: submissionId,
+                    url: linkURL,
+                    title: linkTitle
+                )
+            }
+            try await service.turnInSubmission(
+                courseId: courseId,
+                courseWorkId: courseWorkId,
+                submissionId: submissionId
+            )
+            submissionSuccess = true
+            await loadSubmission(courseId: courseId, courseWorkId: courseWorkId)
+        } catch {
+            submissionError = error.localizedDescription
+        }
+    }
+
+    func turnInOnly(courseId: String, courseWorkId: String, submissionId: String) async {
+        isSubmitting = true
+        submissionError = nil
+        submissionSuccess = false
+        defer { isSubmitting = false }
+
+        do {
+            try await service.turnInSubmission(
+                courseId: courseId,
+                courseWorkId: courseWorkId,
+                submissionId: submissionId
+            )
+            submissionSuccess = true
+            await loadSubmission(courseId: courseId, courseWorkId: courseWorkId)
+        } catch {
+            submissionError = error.localizedDescription
+        }
+    }
+
+    func reclaimSubmission(courseId: String, courseWorkId: String, submissionId: String) async {
+        isSubmitting = true
+        submissionError = nil
+        defer { isSubmitting = false }
+
+        do {
+            try await service.reclaimSubmission(
+                courseId: courseId,
+                courseWorkId: courseWorkId,
+                submissionId: submissionId
+            )
+            await loadSubmission(courseId: courseId, courseWorkId: courseWorkId)
+        } catch {
+            submissionError = error.localizedDescription
+        }
+    }
+
+    func addAttachmentOnly(courseId: String, courseWorkId: String, submissionId: String, linkURL: String, linkTitle: String?) async {
+        isSubmitting = true
+        submissionError = nil
+        defer { isSubmitting = false }
+
+        do {
+            _ = try await service.addLinkAttachment(
+                courseId: courseId,
+                courseWorkId: courseWorkId,
+                submissionId: submissionId,
+                url: linkURL,
+                title: linkTitle
+            )
+            await loadSubmission(courseId: courseId, courseWorkId: courseWorkId)
+        } catch {
+            submissionError = error.localizedDescription
+        }
     }
 
     private func parseISO(_ string: String?) -> Date? {

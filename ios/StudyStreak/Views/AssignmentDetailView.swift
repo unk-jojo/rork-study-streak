@@ -8,6 +8,8 @@ struct AssignmentDetailView: View {
     @State private var showEditSheet: Bool = false
     @State private var completionTrigger: Int = 0
     @State private var appeared: Bool = false
+    @State private var showSubmissionSheet: Bool = false
+    @State private var classroomViewModel = GoogleClassroomViewModel()
 
     private var currentAssignment: Assignment {
         viewModel.assignments.first(where: { $0.id == assignment.id }) ?? assignment
@@ -36,6 +38,9 @@ struct AssignmentDetailView: View {
                     if !currentAssignment.subtasks.isEmpty {
                         subtasksCard
                     }
+                    if currentAssignment.isFromGoogleClassroom {
+                        submitToClassroomCard
+                    }
                     detailsGrid
                     actionButtons
                 }
@@ -60,6 +65,21 @@ struct AssignmentDetailView: View {
             }
             .sheet(isPresented: $showEditSheet) {
                 AddAssignmentView(viewModel: viewModel, editingAssignment: currentAssignment)
+            }
+            .sheet(isPresented: $showSubmissionSheet) {
+                if let courseId = currentAssignment.googleClassroomCourseId,
+                   let workId = currentAssignment.googleClassroomWorkId {
+                    HomeworkSubmissionView(
+                        courseId: courseId,
+                        courseWorkId: workId,
+                        courseWorkTitle: currentAssignment.title,
+                        courseName: currentAssignment.className,
+                        submission: classroomViewModel.submissions[workId],
+                        viewModel: classroomViewModel
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
             }
             .onAppear {
                 withAnimation(.easeOut(duration: 0.35).delay(0.05)) {
@@ -465,6 +485,63 @@ struct AssignmentDetailView: View {
                 DetailTile(icon: "building.columns.fill", label: "Source", value: "Classroom", color: .blue)
             }
         }
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+    }
+
+    private var submitToClassroomCard: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "paperplane.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Submit to Google Classroom")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Upload your work and turn it in")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+            }
+
+            Button {
+                if classroomViewModel.isSignedIn {
+                    if let courseId = currentAssignment.googleClassroomCourseId,
+                       let workId = currentAssignment.googleClassroomWorkId {
+                        Task {
+                            await classroomViewModel.loadSubmission(courseId: courseId, courseWorkId: workId)
+                            showSubmissionSheet = true
+                        }
+                    }
+                } else {
+                    showSubmissionSheet = true
+                }
+            } label: {
+                Label("Upload & Submit", systemImage: "arrow.up.doc.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        LinearGradient(
+                            colors: [.green, .green.opacity(0.85)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .foregroundStyle(.white)
+                    .clipShape(.rect(cornerRadius: 12))
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(Color.green.opacity(0.2), lineWidth: 1)
+        )
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }

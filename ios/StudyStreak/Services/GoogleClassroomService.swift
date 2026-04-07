@@ -13,7 +13,9 @@ class GoogleClassroomService {
         "https://www.googleapis.com/auth/classroom.courses.readonly",
         "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
         "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly",
-        "https://www.googleapis.com/auth/classroom.announcements.readonly"
+        "https://www.googleapis.com/auth/classroom.announcements.readonly",
+        "https://www.googleapis.com/auth/classroom.coursework.me",
+        "https://www.googleapis.com/auth/classroom.student-submissions.me"
     ]
 
     private let teacherScopes = [
@@ -284,6 +286,65 @@ class GoogleClassroomService {
         }
         return try JSONDecoder().decode(GCUserProfileResponse.self, from: data)
     }
+
+    func addLinkAttachment(courseId: String, courseWorkId: String, submissionId: String, url: String, title: String?) async throws -> GCStudentSubmission {
+        let token = try await getValidAccessToken()
+        let urlString = "\(classroomBaseURL)/courses/\(courseId)/courseWork/\(courseWorkId)/studentSubmissions/\(submissionId):modifyAttachments"
+        guard let requestURL = URL(string: urlString) else { throw GoogleClassroomError.apiFailed }
+
+        var request = URLRequest(url: requestURL)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
+
+        var linkObj: [String: Any] = ["url": url]
+        if let title, !title.isEmpty { linkObj["title"] = title }
+        let body: [String: Any] = ["addAttachments": [["link": linkObj]]]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw GoogleClassroomError.submissionFailed
+        }
+        return try JSONDecoder().decode(GCStudentSubmission.self, from: data)
+    }
+
+    func turnInSubmission(courseId: String, courseWorkId: String, submissionId: String) async throws {
+        let token = try await getValidAccessToken()
+        let urlString = "\(classroomBaseURL)/courses/\(courseId)/courseWork/\(courseWorkId)/studentSubmissions/\(submissionId):turnIn"
+        guard let requestURL = URL(string: urlString) else { throw GoogleClassroomError.apiFailed }
+
+        var request = URLRequest(url: requestURL)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        request.timeoutInterval = 30
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw GoogleClassroomError.submissionFailed
+        }
+    }
+
+    func reclaimSubmission(courseId: String, courseWorkId: String, submissionId: String) async throws {
+        let token = try await getValidAccessToken()
+        let urlString = "\(classroomBaseURL)/courses/\(courseId)/courseWork/\(courseWorkId)/studentSubmissions/\(submissionId):reclaim"
+        guard let requestURL = URL(string: urlString) else { throw GoogleClassroomError.apiFailed }
+
+        var request = URLRequest(url: requestURL)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        request.timeoutInterval = 30
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw GoogleClassroomError.submissionFailed
+        }
+    }
 }
 
 nonisolated enum GoogleClassroomError: Error, LocalizedError, Sendable {
@@ -296,6 +357,7 @@ nonisolated enum GoogleClassroomError: Error, LocalizedError, Sendable {
     case scopesDenied
     case noPresentingViewController
     case oauthError(String)
+    case submissionFailed
 
     nonisolated var errorDescription: String? {
         switch self {
@@ -308,6 +370,7 @@ nonisolated enum GoogleClassroomError: Error, LocalizedError, Sendable {
         case .scopesDenied: return "Google Classroom permissions were not granted. Please try again and allow access."
         case .noPresentingViewController: return "Unable to present sign-in. Please try again."
         case .oauthError(let msg): return msg
+        case .submissionFailed: return "Failed to submit homework. Please try again."
         }
     }
 }
