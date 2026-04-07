@@ -602,6 +602,79 @@ class GoogleClassroomViewModel {
         return result
     }
 
+    var weeklyDeadlineTimeline: [GCWeekDay] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0..<7).map { offset in
+            let date = cal.date(byAdding: .day, value: offset, to: today)!
+            let dayWork = upcomingAssignments().filter { item in
+                guard let due = item.work.dueAsDate else { return false }
+                return cal.isDate(due, inSameDayAs: date)
+            }
+            return GCWeekDay(date: date, assignments: dayWork.map { $0.work }, courseNames: dayWork.map { $0.course.name })
+        }
+    }
+
+    var thisWeekAssignmentCount: Int {
+        let now = Date()
+        let weekEnd = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now
+        return upcomingAssignments().filter {
+            guard let due = $0.work.dueAsDate else { return false }
+            return due >= now && due <= weekEnd
+        }.count
+    }
+
+    var focusNowItem: (work: GCCourseWork, courseName: String, reason: String, urgencyLevel: Int)? {
+        let overdue = overdueAssignments()
+        if let first = overdue.first {
+            return (work: first.work, courseName: first.course.name, reason: "Overdue \u{2014} submit ASAP", urgencyLevel: 3)
+        }
+        let cal = Calendar.current
+        let dueTodayItems = upcomingAssignments().filter {
+            guard let due = $0.work.dueAsDate else { return false }
+            return cal.isDateInToday(due)
+        }
+        if let first = dueTodayItems.first {
+            return (work: first.work, courseName: first.course.name, reason: "Due today", urgencyLevel: 2)
+        }
+        let dueSoonItems = upcomingAssignments().filter {
+            guard let due = $0.work.dueAsDate else { return false }
+            let hours = cal.dateComponents([.hour], from: Date(), to: due).hour ?? 0
+            return hours <= 48
+        }
+        if let first = dueSoonItems.first {
+            return (work: first.work, courseName: first.course.name, reason: "Due within 48 hours", urgencyLevel: 1)
+        }
+        return nil
+    }
+
+    var overallGradeAverage: Double? {
+        var totalGrade: Double = 0
+        var totalMax: Double = 0
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                if let sub = submissions[item.id], let grade = sub.assignedGrade {
+                    totalGrade += grade
+                    totalMax += item.maxPoints ?? 100
+                }
+            }
+        }
+        guard totalMax > 0 else { return nil }
+        return (totalGrade / totalMax) * 100
+    }
+
+    var courseSearchText: String = ""
+
+    var filteredCourses: [GCCourse] {
+        guard !courseSearchText.isEmpty else { return courses }
+        return courses.filter {
+            $0.name.localizedStandardContains(courseSearchText) ||
+            ($0.section ?? "").localizedStandardContains(courseSearchText) ||
+            ($0.room ?? "").localizedStandardContains(courseSearchText)
+        }
+    }
+
     var courseAverages: [CourseAverage] {
         let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
         var results: [CourseAverage] = []
@@ -643,6 +716,31 @@ struct CourseAverage {
     let name: String
     let average: Double
     let color: Color
+}
+
+struct GCWeekDay {
+    let date: Date
+    let assignments: [GCCourseWork]
+    let courseNames: [String]
+
+    var dayLabel: String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInTomorrow(date) { return "Tmrw" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE"
+        return formatter.string(from: date)
+    }
+
+    var dayNumber: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d"
+        return formatter.string(from: date)
+    }
+
+    var isToday: Bool {
+        Calendar.current.isDateInToday(date)
+    }
 }
 
 final class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {

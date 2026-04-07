@@ -24,6 +24,20 @@ struct BrightspaceView: View {
         ("Purdue University", "purdue.brightspace.com"),
         ("University of Waterloo", "learn.uwaterloo.ca"),
         ("Brock University", "lms.brocku.ca"),
+        ("Wilfrid Laurier University", "mylearningspace.wlu.ca"),
+        ("Western University", "owl.uwo.ca"),
+        ("McMaster University", "avenue.mcmaster.ca"),
+        ("Niagara College", "niagaracollege.brightspace.com"),
+        ("Lambton College", "lambton.brightspace.com"),
+        ("Georgian College", "georgian.brightspace.com"),
+        ("St. Clair College", "stclaircollege.brightspace.com"),
+        ("Fleming College", "flemingcollege.brightspace.com"),
+        ("Cambrian College", "cambriancollege.brightspace.com"),
+        ("Loyalist College", "loyalistcollege.brightspace.com"),
+        ("University of Guelph", "courselink.uoguelph.ca"),
+        ("Arizona State University", "myasucourses.asu.edu"),
+        ("University of Minnesota", "umn.brightspace.com"),
+        ("Brigham Young University", "byu.brightspace.com"),
     ]
 
     private var filteredSuggestions: [(name: String, url: String)] {
@@ -832,6 +846,8 @@ struct BrightspaceView: View {
             if !viewModel.courseCompletionStats.isEmpty {
                 courseProgressSection
             }
+
+            studyInsightsCard
         }
     }
 
@@ -1493,6 +1509,155 @@ struct BrightspaceView: View {
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Study Insights
+
+    @ViewBuilder
+    private var studyInsightsCard: some View {
+        let totalAssignments = viewModel.totalAssignments
+        let totalGraded = viewModel.totalGradedItems
+        let courseCount = viewModel.activeCourses.count
+        let upcomingCount = viewModel.totalUpcomingCount
+        let overdueCount = viewModel.totalOverdueCount
+
+        if courseCount > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                    Text("Study Insights")
+                        .font(.subheadline.bold())
+                    Spacer()
+                }
+
+                VStack(spacing: 8) {
+                    if overdueCount == 0 && upcomingCount == 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.body)
+                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("All caught up!")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.green)
+                                Text("No pending deadlines. Great job staying on track.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if overdueCount > 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.body)
+                                .foregroundStyle(.red)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(overdueCount) overdue assignment\(overdueCount == 1 ? "" : "s")")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.red)
+                                Text("Submit these as soon as possible to avoid grade penalties.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if viewModel.dueTodayCount > 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "flame.fill")
+                                .font(.body)
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(viewModel.dueTodayCount) due today")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.orange)
+                                Text("Focus on today's deadlines first.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    if let highest = viewModel.highestGradeCourse, let lowest = viewModel.lowestGradeCourse, highest.name != lowest.name {
+                        Divider()
+                        HStack(spacing: 10) {
+                            Image(systemName: "chart.line.uptrend.xyaxis")
+                                .font(.body)
+                                .foregroundStyle(.blue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Best: \(highest.name) (\(Int(highest.grade))%)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.green)
+                                    .lineLimit(1)
+                                Text("Focus area: \(lowest.name) (\(Int(lowest.grade))%)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+
+                    if totalAssignments > 0 {
+                        Divider()
+                        HStack(spacing: 16) {
+                            VStack(spacing: 2) {
+                                Text("\(totalAssignments)")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                Text("Total")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            VStack(spacing: 2) {
+                                Text("\(totalGraded)")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                    .foregroundStyle(.green)
+                                Text("Graded")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            VStack(spacing: 2) {
+                                Text("\(upcomingCount)")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                    .foregroundStyle(.orange)
+                                Text("Upcoming")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            VStack(spacing: 2) {
+                                Text("\(overdueCount)")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                    .foregroundStyle(overdueCount > 0 ? .red : .green)
+                                Text("Overdue")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [.yellow.opacity(0.2), .orange.opacity(0.1)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+            )
+        }
     }
 
     private func isRecentNews(_ news: BSNewsItem) -> Bool {

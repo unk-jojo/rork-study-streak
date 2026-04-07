@@ -289,8 +289,10 @@ struct GoogleClassroomView: View {
                     } else {
                         switch viewModel.selectedTab {
                         case .upcoming:
+                            focusNowCard
                             todaySummaryCard
                             studentProgressCard
+                            weeklyTimeline
                             deadlineBanner
                             upcomingSection
                         case .courses:
@@ -348,6 +350,149 @@ struct GoogleClassroomView: View {
         case .courses: return "building.columns.fill"
         case .announcements: return "megaphone.fill"
         case .grades: return "checkmark.seal.fill"
+        }
+    }
+
+    // MARK: - Focus Now Card
+
+    @ViewBuilder
+    private var focusNowCard: some View {
+        if let focus = viewModel.focusNowItem {
+            let accentColor: Color = focus.urgencyLevel >= 3 ? .red : focus.urgencyLevel >= 2 ? .orange : .yellow
+            let bgGradient: [Color] = focus.urgencyLevel >= 3 ? [.red.opacity(0.12), .red.opacity(0.05)] : focus.urgencyLevel >= 2 ? [.orange.opacity(0.12), .orange.opacity(0.05)] : [.yellow.opacity(0.12), .yellow.opacity(0.05)]
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "target")
+                        .font(.caption.bold())
+                        .foregroundStyle(accentColor)
+                        .symbolEffect(.pulse, options: .repeating.speed(0.5))
+                    Text("FOCUS NOW")
+                        .font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(accentColor)
+                        .tracking(0.5)
+                    Spacer()
+                    Text(focus.reason)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accentColor.opacity(0.8))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(accentColor.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(focus.work.title)
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(2)
+                        Text(focus.courseName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    if let due = focus.work.dueAsDate {
+                        let remaining = due.timeIntervalSince(Date())
+                        let hours = Int(remaining / 3600)
+                        VStack(spacing: 2) {
+                            if remaining < 0 {
+                                Text("LATE")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundStyle(.red)
+                            } else if hours < 1 {
+                                Text("\(max(1, Int(remaining / 60)))m")
+                                    .font(.title3.bold().monospacedDigit())
+                                    .foregroundStyle(accentColor)
+                            } else if hours < 24 {
+                                Text("\(hours)h")
+                                    .font(.title3.bold().monospacedDigit())
+                                    .foregroundStyle(accentColor)
+                            } else {
+                                Text("\(hours / 24)d")
+                                    .font(.title3.bold().monospacedDigit())
+                                    .foregroundStyle(accentColor)
+                            }
+                            Text("remaining")
+                                .font(.system(size: 8))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(LinearGradient(colors: bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(accentColor.opacity(0.25), lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - Weekly Timeline
+
+    @ViewBuilder
+    private var weeklyTimeline: some View {
+        let timeline = viewModel.weeklyDeadlineTimeline
+        if !timeline.allSatisfy({ $0.assignments.isEmpty }) || viewModel.thisWeekAssignmentCount > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                    Text("This Week")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    if viewModel.thisWeekAssignmentCount > 0 {
+                        Text("\(viewModel.thisWeekAssignmentCount) due")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.1))
+                            .clipShape(Capsule())
+                    }
+                }
+
+                HStack(spacing: 0) {
+                    ForEach(timeline, id: \.date) { day in
+                        VStack(spacing: 8) {
+                            Text(day.dayLabel)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(day.isToday ? .blue : .secondary)
+
+                            ZStack {
+                                Circle()
+                                    .fill(day.isToday ? Color.blue : day.assignments.isEmpty ? Color(.tertiarySystemGroupedBackground) : Color.green.opacity(0.15))
+                                    .frame(width: 34, height: 34)
+
+                                if day.assignments.isEmpty {
+                                    Text(day.dayNumber)
+                                        .font(.caption.weight(day.isToday ? .bold : .medium).monospacedDigit())
+                                        .foregroundStyle(day.isToday ? .white : .secondary)
+                                } else {
+                                    Text("\(day.assignments.count)")
+                                        .font(.caption.bold().monospacedDigit())
+                                        .foregroundStyle(day.isToday ? .white : .green)
+                                }
+                            }
+
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(day.assignments.isEmpty ? Color.clear : (day.isToday ? Color.blue : Color.green.opacity(0.5)))
+                                .frame(width: 4, height: day.assignments.isEmpty ? 0 : min(CGFloat(day.assignments.count) * 6, 18))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
         }
     }
 
@@ -545,14 +690,47 @@ struct GoogleClassroomView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("My Classes")
                         .font(.title3.bold())
-                    Text("\(viewModel.courses.count) active course\(viewModel.courses.count == 1 ? "" : "s")")
+                    Text("\(viewModel.filteredCourses.count) active course\(viewModel.filteredCourses.count == 1 ? "" : "s")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
 
-            ForEach(viewModel.courses) { course in
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("Search courses...", text: $viewModel.courseSearchText)
+                    .font(.subheadline)
+                if !viewModel.courseSearchText.isEmpty {
+                    Button {
+                        viewModel.courseSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 12))
+
+            if viewModel.filteredCourses.isEmpty && !viewModel.courseSearchText.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text("No courses match \"\(viewModel.courseSearchText)\"")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 24)
+            }
+
+            ForEach(viewModel.filteredCourses) { course in
                 NavigationLink(value: course) {
                     ImportedCourseCard(
                         course: course,
