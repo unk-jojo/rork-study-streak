@@ -205,7 +205,25 @@ struct BSLoginHelpSheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Check your URL", systemImage: "link")
                             .font(.subheadline.weight(.semibold))
-                        Text("Make sure you're using the exact URL your school provides for Brightspace. It usually looks like:\nmyschool.brightspace.com")
+                        Text("Make sure you're using the exact URL your school provides for Brightspace. Common formats:\n\u{2022} myschool.brightspace.com\n\u{2022} learn.myschool.edu\n\u{2022} lms.myschool.ca\n\u{2022} d2l.myschool.edu")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("SSO / Single Sign-On", systemImage: "person.badge.key")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Your school likely uses a separate login page. This is normal and fully supported:\n\u{2022} Microsoft (Entra ID / Office 365)\n\u{2022} Google Workspace\n\u{2022} Shibboleth / SAML\n\u{2022} CAS (Central Authentication)\n\u{2022} ADFS\n\u{2022} Okta\n\u{2022} Duo MFA\nSign in exactly as you would on a computer.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Multi-Factor Authentication", systemImage: "lock.shield")
+                            .font(.subheadline.weight(.semibold))
+                        Text("If your school uses MFA (Duo, Microsoft Authenticator, etc.), you'll be prompted to approve the login. Keep your authenticator app ready.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -221,18 +239,9 @@ struct BSLoginHelpSheet: View {
                     .padding(.vertical, 4)
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("VPN or campus network", systemImage: "lock.shield")
+                        Label("VPN or campus network", systemImage: "network")
                             .font(.subheadline.weight(.semibold))
                         Text("Some schools require you to be on campus Wi-Fi or connected to a VPN to access Brightspace.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("SSO / Single Sign-On", systemImage: "person.badge.key")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Your school may use a separate login page (like Microsoft or Google). This is normal — sign in as you would on a computer.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -242,8 +251,21 @@ struct BSLoginHelpSheet: View {
                 }
 
                 Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Find your school's URL", systemImage: "magnifyingglass")
+                            .font(.subheadline.weight(.semibold))
+                        Text("If you're not sure what URL to use:\n1. Search for \"[your school name] Brightspace\" on Google\n2. Check your school's IT help page\n3. Look in your school email for a Brightspace link\n4. Ask classmates or your school's help desk")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Can't find your school?")
+                }
+
+                Section {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("If you're still having trouble, try signing in to Brightspace on your school's website first, then come back here and try again.")
+                        Text("If you're still having trouble, try signing in to Brightspace in Safari first, then come back and try again. Your session may carry over.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -325,8 +347,11 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         while cleanURL.hasSuffix("/") {
             cleanURL = String(cleanURL.dropLast())
         }
+        if cleanURL.hasSuffix("/d2l") {
+            cleanURL = String(cleanURL.dropLast(4))
+        }
 
-        if let url = URL(string: "\(cleanURL)/d2l/login") {
+        if let url = URL(string: "\(cleanURL)/d2l/home") {
             webView.load(URLRequest(url: url))
         }
     }
@@ -364,10 +389,30 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 guard let url = webView.url else { return }
                 let urlString = url.absoluteString.lowercased()
 
-                let loginPages = ["/d2l/login", "/d2l/lp/auth/", "login.d2l", "saml", "adfs", "shibboleth", "cas/login", "idp/profile", "oauth2/authorize", "microsoftonline.com", "login.microsoftonline", "accounts.google.com"]
+                let loginPages = [
+                    "/d2l/login", "/d2l/lp/auth/", "login.d2l",
+                    "saml", "saml2", "adfs", "shibboleth",
+                    "cas/login", "idp/profile", "idp/authn",
+                    "oauth2/authorize", "oauth2/v2.0/authorize",
+                    "microsoftonline.com", "login.microsoftonline", "login.microsoft.com",
+                    "accounts.google.com", "auth.google.com",
+                    "okta.com/login", "okta.com/oauth2",
+                    "pingfederate", "pingone",
+                    "duo.com", "duosecurity.com",
+                    "starrezhosting.com/auth",
+                    "/wayf", "/discovery",
+                    "auth0.com",
+                    "login.windows.net",
+                    "sts.windows.net"
+                ]
                 let isOnLoginPage = loginPages.contains { urlString.contains($0) }
 
-                let homePaths = ["/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/", "/d2l/ep/", "/d2l/my"]
+                let homePaths = [
+                    "/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/",
+                    "/d2l/ep/", "/d2l/my", "/d2l/lp/navbars/",
+                    "/d2l/lp/ouHome/", "/d2l/minibar",
+                    "/d2l/le/discovery"
+                ]
                 let isOnHome = homePaths.contains { urlString.contains($0) }
 
                 let isLoggedIn = isOnHome || (urlString.contains("/d2l/") && !isOnLoginPage && navigationCount >= 2)
@@ -388,7 +433,10 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                     let name = cookie.name.lowercased()
                     return name.contains("d2l") || name.contains("session") || name.contains("auth") ||
                            name.contains("bnes") || name.contains(".aspxauth") || name.contains("__requestverificationtoken") ||
-                           name.contains("saml") || name.contains("sso")
+                           name.contains("saml") || name.contains("sso") || name.contains("token") ||
+                           name.contains("identity") || name.contains("csrf") || name.contains("xsrf") ||
+                           name.contains("okta") || name.contains("ping") || name.contains("_shibsession") ||
+                           name.contains("aspnet") || name.contains("msauth")
                 }
 
                 let cookiesToSave = relevantCookies.isEmpty ? cookies : relevantCookies
@@ -434,7 +482,13 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         }
 
         nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-            .allow
+            if let url = navigationAction.request.url {
+                let scheme = url.scheme?.lowercased() ?? ""
+                if scheme != "https" && scheme != "http" && scheme != "about" && scheme != "blob" && scheme != "data" {
+                    return .cancel
+                }
+            }
+            return .allow
         }
 
         nonisolated func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {

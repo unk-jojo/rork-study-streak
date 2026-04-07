@@ -103,9 +103,11 @@ class BrightspaceViewModel {
         while cleaned.hasSuffix("/") { cleaned = String(cleaned.dropLast()) }
         if cleaned.hasSuffix("/d2l") { cleaned = String(cleaned.dropLast(4)) }
         if cleaned.hasSuffix("/d2l/login") { cleaned = String(cleaned.dropLast(10)) }
+        if cleaned.hasSuffix("/d2l/home") { cleaned = String(cleaned.dropLast(9)) }
+        if cleaned.hasSuffix("/d2l/lp/auth/login/login.d2l") { cleaned = String(cleaned.dropLast(27)) }
 
         if !cleaned.contains(".") {
-            signInError = "That doesn't look like a valid URL. It should look like: myschool.brightspace.com"
+            signInError = "That doesn't look like a valid URL. Try searching for your school's name or enter its Brightspace URL (e.g. myschool.brightspace.com)"
             return
         }
 

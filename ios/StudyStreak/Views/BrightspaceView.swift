@@ -10,58 +10,140 @@ struct BrightspaceView: View {
         case empty, typing, valid, invalid
     }
 
-    private let commonInstitutions: [(name: String, url: String)] = [
-        ("Conestoga College", "conestoga.brightspace.com"),
-        ("Algonquin College", "algonquincollege.brightspace.com"),
-        ("Humber College", "humber.brightspace.com"),
-        ("Seneca Polytechnic", "senecacollege.brightspace.com"),
-        ("George Brown College", "georgebrown.brightspace.com"),
-        ("Sheridan College", "sheridan.brightspace.com"),
-        ("Mohawk College", "mohawk.brightspace.com"),
-        ("Fanshawe College", "fanshawec.brightspace.com"),
-        ("Durham College", "durhamcollege.brightspace.com"),
-        ("Centennial College", "centennialcollege.brightspace.com"),
-        ("Purdue University", "purdue.brightspace.com"),
-        ("University of Waterloo", "learn.uwaterloo.ca"),
-        ("Brock University", "lms.brocku.ca"),
-        ("Wilfrid Laurier University", "mylearningspace.wlu.ca"),
-        ("Western University", "owl.uwo.ca"),
-        ("McMaster University", "avenue.mcmaster.ca"),
-        ("Niagara College", "niagaracollege.brightspace.com"),
-        ("Lambton College", "lambton.brightspace.com"),
-        ("Georgian College", "georgian.brightspace.com"),
-        ("St. Clair College", "stclaircollege.brightspace.com"),
-        ("Fleming College", "flemingcollege.brightspace.com"),
-        ("Cambrian College", "cambriancollege.brightspace.com"),
-        ("Loyalist College", "loyalistcollege.brightspace.com"),
-        ("University of Guelph", "courselink.uoguelph.ca"),
-        ("Arizona State University", "myasucourses.asu.edu"),
-        ("University of Minnesota", "umn.brightspace.com"),
-        ("Brigham Young University", "byu.brightspace.com"),
-        ("University of Toronto", "q.utoronto.ca"),
-        ("Ryerson/TMU", "courses.torontomu.ca"),
-        ("Carleton University", "brightspace.carleton.ca"),
-        ("University of Ottawa", "uottawa.brightspace.com"),
-        ("Dalhousie University", "dal.brightspace.com"),
-        ("University of Alberta", "eclass.srv.ualberta.ca"),
-        ("University of Calgary", "d2l.ucalgary.ca"),
-        ("University of Manitoba", "universityofmanitoba.desire2learn.com"),
-        ("BCIT", "learn.bcit.ca"),
-        ("Capilano University", "capilanou.brightspace.com"),
-        ("Red River College", "redrivercollege.brightspace.com"),
-        ("SAIT", "sait.brightspace.com"),
-        ("NAIT", "nait.brightspace.com"),
-        ("Holland College", "hollandcollege.brightspace.com"),
-        ("University of Michigan", "umich.instructure.com"),
-        ("Penn State", "psu.instructure.com"),
-        ("Ohio State University", "osu.instructure.com"),
+    private let commonInstitutions: [(name: String, url: String, region: String)] = [
+        // Ontario Colleges
+        ("Conestoga College", "conestoga.brightspace.com", "Ontario"),
+        ("Algonquin College", "algonquincollege.brightspace.com", "Ontario"),
+        ("Humber College", "humber.brightspace.com", "Ontario"),
+        ("Seneca Polytechnic", "senecacollege.brightspace.com", "Ontario"),
+        ("George Brown College", "georgebrown.brightspace.com", "Ontario"),
+        ("Sheridan College", "sheridan.brightspace.com", "Ontario"),
+        ("Mohawk College", "mohawk.brightspace.com", "Ontario"),
+        ("Fanshawe College", "fanshawec.brightspace.com", "Ontario"),
+        ("Durham College", "durhamcollege.brightspace.com", "Ontario"),
+        ("Centennial College", "centennialcollege.brightspace.com", "Ontario"),
+        ("Niagara College", "niagaracollege.brightspace.com", "Ontario"),
+        ("Lambton College", "lambton.brightspace.com", "Ontario"),
+        ("Georgian College", "georgian.brightspace.com", "Ontario"),
+        ("St. Clair College", "stclaircollege.brightspace.com", "Ontario"),
+        ("Fleming College", "flemingcollege.brightspace.com", "Ontario"),
+        ("Cambrian College", "cambriancollege.brightspace.com", "Ontario"),
+        ("Loyalist College", "loyalistcollege.brightspace.com", "Ontario"),
+        ("Canadore College", "canadore.brightspace.com", "Ontario"),
+        ("St. Lawrence College", "stlawrencecollege.brightspace.com", "Ontario"),
+        ("Confederation College", "confederationcollege.brightspace.com", "Ontario"),
+        ("Northern College", "northerncollege.brightspace.com", "Ontario"),
+        ("La Cité College", "lacitec.brightspace.com", "Ontario"),
+        ("Boréal College", "boreal.brightspace.com", "Ontario"),
+        ("Sault College", "saultcollege.brightspace.com", "Ontario"),
+        ("Collège Boréal", "collegeboreal.brightspace.com", "Ontario"),
+        // Ontario Universities
+        ("University of Waterloo", "learn.uwaterloo.ca", "Ontario"),
+        ("Brock University", "lms.brocku.ca", "Ontario"),
+        ("Wilfrid Laurier University", "mylearningspace.wlu.ca", "Ontario"),
+        ("Western University", "owl.uwo.ca", "Ontario"),
+        ("McMaster University", "avenue.mcmaster.ca", "Ontario"),
+        ("University of Guelph", "courselink.uoguelph.ca", "Ontario"),
+        ("University of Toronto", "q.utoronto.ca", "Ontario"),
+        ("Toronto Metropolitan University", "courses.torontomu.ca", "Ontario"),
+        ("Carleton University", "brightspace.carleton.ca", "Ontario"),
+        ("University of Ottawa", "uottawa.brightspace.com", "Ontario"),
+        ("Ontario Tech University", "learn.ontariotechu.ca", "Ontario"),
+        ("Trent University", "trentu.brightspace.com", "Ontario"),
+        ("Lakehead University", "lakehead.brightspace.com", "Ontario"),
+        ("Nipissing University", "nipissingu.brightspace.com", "Ontario"),
+        ("Laurentian University", "lms.laurentian.ca", "Ontario"),
+        ("Algoma University", "lms.algomau.ca", "Ontario"),
+        // Quebec
+        ("Concordia University", "moodle.concordia.ca", "Quebec"),
+        ("Dawson College", "dawsoncollege.brightspace.com", "Quebec"),
+        ("Vanier College", "vaniercollege.brightspace.com", "Quebec"),
+        ("John Abbott College", "johnabbott.brightspace.com", "Quebec"),
+        // Atlantic Canada
+        ("Dalhousie University", "dal.brightspace.com", "Atlantic"),
+        ("Holland College", "hollandcollege.brightspace.com", "Atlantic"),
+        ("University of New Brunswick", "lms.unb.ca", "Atlantic"),
+        ("Mount Allison University", "mta.brightspace.com", "Atlantic"),
+        ("St. Thomas University", "stu.brightspace.com", "Atlantic"),
+        ("Cape Breton University", "cbu.brightspace.com", "Atlantic"),
+        ("NSCC", "nscc.brightspace.com", "Atlantic"),
+        ("NBCC", "nbcc.brightspace.com", "Atlantic"),
+        ("Memorial University", "online.mun.ca", "Atlantic"),
+        ("College of the North Atlantic", "cna.brightspace.com", "Atlantic"),
+        ("UPEI", "upei.brightspace.com", "Atlantic"),
+        // Western Canada
+        ("University of Alberta", "eclass.srv.ualberta.ca", "Western Canada"),
+        ("University of Calgary", "d2l.ucalgary.ca", "Western Canada"),
+        ("University of Manitoba", "universityofmanitoba.desire2learn.com", "Western Canada"),
+        ("BCIT", "learn.bcit.ca", "Western Canada"),
+        ("Capilano University", "capilanou.brightspace.com", "Western Canada"),
+        ("Red River College", "redrivercollege.brightspace.com", "Western Canada"),
+        ("SAIT", "sait.brightspace.com", "Western Canada"),
+        ("NAIT", "nait.brightspace.com", "Western Canada"),
+        ("University of Saskatchewan", "learn.usask.ca", "Western Canada"),
+        ("University of Regina", "uregina.brightspace.com", "Western Canada"),
+        ("Saskatchewan Polytechnic", "saskpolytech.brightspace.com", "Western Canada"),
+        ("University of the Fraser Valley", "ufv.brightspace.com", "Western Canada"),
+        ("Thompson Rivers University", "tru.brightspace.com", "Western Canada"),
+        ("Douglas College", "douglas.brightspace.com", "Western Canada"),
+        ("Langara College", "langara.brightspace.com", "Western Canada"),
+        ("Kwantlen Polytechnic University", "kpu.brightspace.com", "Western Canada"),
+        ("Okanagan College", "okanagan.brightspace.com", "Western Canada"),
+        ("Camosun College", "camosun.brightspace.com", "Western Canada"),
+        ("Selkirk College", "selkirk.brightspace.com", "Western Canada"),
+        ("Vancouver Island University", "viu.brightspace.com", "Western Canada"),
+        ("University of Lethbridge", "uleth.brightspace.com", "Western Canada"),
+        ("Bow Valley College", "bowvalleycollege.brightspace.com", "Western Canada"),
+        ("NorQuest College", "norquest.brightspace.com", "Western Canada"),
+        ("MacEwan University", "macewan.brightspace.com", "Western Canada"),
+        ("Mount Royal University", "mru.brightspace.com", "Western Canada"),
+        ("Assiniboine Community College", "assiniboine.brightspace.com", "Western Canada"),
+        // US — Major Universities
+        ("Purdue University", "purdue.brightspace.com", "US"),
+        ("Arizona State University", "myasucourses.asu.edu", "US"),
+        ("University of Minnesota", "umn.brightspace.com", "US"),
+        ("Brigham Young University", "byu.brightspace.com", "US"),
+        ("University of South Florida", "usf.brightspace.com", "US"),
+        ("University of Wisconsin", "uwmadison.brightspace.com", "US"),
+        ("University of Hawaii", "laulima.hawaii.edu", "US"),
+        ("Augusta University", "lms.augusta.edu", "US"),
+        ("Valdosta State University", "blazeview.valdosta.edu", "US"),
+        ("Southern New Hampshire University", "snhu.brightspace.com", "US"),
+        ("Indiana University", "iu.brightspace.com", "US"),
+        ("University of Central Florida", "webcourses.ucf.edu", "US"),
+        ("Colorado State University", "colostate.brightspace.com", "US"),
+        ("Oregon State University", "oregonstate.brightspace.com", "US"),
+        ("University of North Dakota", "und.brightspace.com", "US"),
+        ("Georgia State University", "gsu.brightspace.com", "US"),
+        ("Western Michigan University", "wmich.brightspace.com", "US"),
+        ("University of Vermont", "uvm.brightspace.com", "US"),
+        ("University of Northern Iowa", "uni.brightspace.com", "US"),
+        ("University of Memphis", "memphis.brightspace.com", "US"),
+        // US — Community Colleges
+        ("Hennepin Technical College", "hennepintech.brightspace.com", "US"),
+        ("Minneapolis College", "minneapolis.brightspace.com", "US"),
+        ("Sinclair Community College", "sinclair.brightspace.com", "US"),
+        ("Ivy Tech Community College", "ivytech.brightspace.com", "US"),
+        ("Lone Star College", "lonestar.brightspace.com", "US"),
+        ("Columbus State Community College", "cscc.brightspace.com", "US"),
+        ("Cuyahoga Community College", "tri-c.brightspace.com", "US"),
+        ("Salt Lake Community College", "slcc.brightspace.com", "US"),
+        // Minnesota State System
+        ("Minnesota State (All Campuses)", "minnstate.brightspace.com", "US"),
+        // International
+        ("University of Greenwich", "learn.gre.ac.uk", "UK"),
+        ("Griffith University", "learning.griffith.edu.au", "Australia"),
+        ("Charles Darwin University", "learnline.cdu.edu.au", "Australia"),
+        ("Singapore Management University", "elearn.smu.edu.sg", "Singapore"),
+        ("Nanyang Polytechnic", "nyp.brightspace.com", "Singapore"),
+        ("Singapore Polytechnic", "sp.brightspace.com", "Singapore"),
     ]
 
-    private var filteredSuggestions: [(name: String, url: String)] {
+    private var filteredSuggestions: [(name: String, url: String, region: String)] {
         let query = viewModel.institutionURL.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return commonInstitutions }
         return commonInstitutions.filter {
-            $0.name.lowercased().contains(query) || $0.url.lowercased().contains(query)
+            $0.name.lowercased().contains(query) || $0.url.lowercased().contains(query) || $0.region.lowercased().contains(query)
         }
     }
 
@@ -340,15 +422,18 @@ struct BrightspaceView: View {
                                 Image(systemName: "sparkle")
                                     .font(.system(size: 10))
                                     .foregroundStyle(.orange)
-                                Text("Suggestions")
+                                Text(filteredSuggestions.count == commonInstitutions.count ? "Popular Schools" : "\(filteredSuggestions.count) Match\(filteredSuggestions.count == 1 ? "" : "es")")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 Spacer()
+                                Text("\(commonInstitutions.count)+ schools")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
                             }
                             .padding(.horizontal, 4)
                             .padding(.bottom, 8)
 
-                            ForEach(filteredSuggestions.prefix(5), id: \.url) { institution in
+                            ForEach(filteredSuggestions.prefix(8), id: \.url) { institution in
                                 Button {
                                     viewModel.institutionURL = institution.url
                                     urlValidationState = .valid
@@ -368,9 +453,18 @@ struct BrightspaceView: View {
                                             Text(institution.name)
                                                 .font(.subheadline.weight(.medium))
                                                 .foregroundStyle(.primary)
-                                            Text(institution.url)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                            HStack(spacing: 4) {
+                                                Text(institution.url)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                                Text("·")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.tertiary)
+                                                Text(institution.region)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.tertiary)
+                                            }
                                         }
 
                                         Spacer()
@@ -384,6 +478,21 @@ struct BrightspaceView: View {
                                     .background(Color(.secondarySystemGroupedBackground))
                                     .clipShape(.rect(cornerRadius: 10))
                                 }
+                            }
+
+                            if filteredSuggestions.isEmpty {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "building.2")
+                                        .font(.title3)
+                                        .foregroundStyle(.tertiary)
+                                    Text("School not listed?")
+                                        .font(.caption.weight(.semibold))
+                                    Text("No worries! Just type your school's\nBrightspace URL and tap Sign In.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .padding(.vertical, 12)
                             }
                         }
                         .padding(.horizontal)
@@ -449,10 +558,24 @@ struct BrightspaceView: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 4)
 
-                        signInStep(number: 1, text: "Enter your school's Brightspace URL above")
-                        signInStep(number: 2, text: "Sign in with your school credentials (SSO supported)")
+                        signInStep(number: 1, text: "Search for your school or enter its Brightspace URL")
+                        signInStep(number: 2, text: "Sign in with your school credentials (all SSO supported)")
                         signInStep(number: 3, text: "Courses, grades, and assignments sync automatically")
                     }
+                    .padding(.horizontal)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Text("Supports Microsoft, Google, Shibboleth, CAS, ADFS, and direct D2L login")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 10))
                     .padding(.horizontal)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {

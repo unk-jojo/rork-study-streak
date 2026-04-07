@@ -354,7 +354,12 @@ class BrightspaceService: NSObject {
 
             if httpResponse.statusCode == 302 || httpResponse.statusCode == 301 {
                 if let location = httpResponse.value(forHTTPHeaderField: "Location"),
-                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") || location.contains("saml") || location.contains("adfs") {
+                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") ||
+                   location.contains("saml") || location.contains("adfs") ||
+                   location.contains("shibboleth") || location.contains("cas/login") ||
+                   location.contains("microsoftonline.com") || location.contains("login.microsoft.com") ||
+                   location.contains("okta.com") || location.contains("accounts.google.com") ||
+                   location.contains("pingfederate") || location.contains("idp/authn") {
                     database.setBool(false, forKey: "bs_cookie_logged_in")
                     throw BrightspaceError.sessionExpired
                 }
