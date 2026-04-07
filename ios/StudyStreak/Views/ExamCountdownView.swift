@@ -8,6 +8,7 @@ struct ExamCountdownView: View {
     @State private var editingExam: Exam?
     @State private var appeared: Bool = false
     @State private var tick: Int = 0
+    @State private var showImportFromClassroom: Bool = false
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -56,11 +57,19 @@ struct ExamCountdownView: View {
             .searchable(text: $viewModel.searchText, prompt: "Search exams...")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showAddExam = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
+                    HStack(spacing: 12) {
+                        Button {
+                            showImportFromClassroom = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Button {
+                            showAddExam = true
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                        }
                     }
                 }
             }
@@ -73,6 +82,9 @@ struct ExamCountdownView: View {
             }
             .sheet(item: $editingExam) { exam in
                 AddExamCountdownView(viewModel: viewModel, editingExam: exam)
+            }
+            .sheet(isPresented: $showImportFromClassroom) {
+                ImportExamsFromClassroomView(examViewModel: viewModel)
             }
             .onAppear {
                 withAnimation(.spring(response: 0.5)) {
@@ -121,6 +133,17 @@ struct ExamCountdownView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.orange)
+
+            Button {
+                showImportFromClassroom = true
+            } label: {
+                Label("Import from Google Classroom", systemImage: "square.and.arrow.down")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
+            .tint(.blue)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)

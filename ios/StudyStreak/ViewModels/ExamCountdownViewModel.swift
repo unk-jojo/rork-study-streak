@@ -279,6 +279,49 @@ class ExamCountdownViewModel {
         database.saveCollection(exams, forKey: examsKey)
     }
 
+    func importFromClassroom(work: GCCourseWork, courseName: String) {
+        let existingTitles = Set(exams.map { $0.title.lowercased() })
+        let title = work.title
+        guard !existingTitles.contains(title.lowercased()) else { return }
+
+        let examType: ExamType
+        let lowerTitle = title.lowercased()
+        if lowerTitle.contains("quiz") {
+            examType = .quiz
+        } else if lowerTitle.contains("midterm") {
+            examType = .midterm
+        } else if lowerTitle.contains("final") {
+            examType = .final_
+        } else if lowerTitle.contains("test") {
+            examType = .test
+        } else if lowerTitle.contains("project") {
+            examType = .project
+        } else if lowerTitle.contains("present") {
+            examType = .presentation
+        } else if lowerTitle.contains("lab") {
+            examType = .lab
+        } else {
+            examType = .test
+        }
+
+        let colors = ["blue", "purple", "orange", "green", "teal", "indigo", "pink", "mint"]
+        let colorIndex = abs(courseName.hashValue) % colors.count
+
+        let exam = Exam(
+            title: title,
+            subjectName: courseName,
+            date: work.dueAsDate ?? Date().addingTimeInterval(86400 * 7),
+            notes: work.description ?? "",
+            examType: examType,
+            colorName: colors[colorIndex]
+        )
+        addExam(exam)
+    }
+
+    func isAlreadyImported(workTitle: String) -> Bool {
+        exams.contains { $0.title.lowercased() == workTitle.lowercased() }
+    }
+
     private func loadExams() {
         if let decoded = database.loadCollection(forKey: examsKey, as: [Exam].self) {
             exams = decoded
