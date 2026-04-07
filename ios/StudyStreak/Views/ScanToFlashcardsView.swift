@@ -4,7 +4,7 @@ import Vision
 
 struct ScanToFlashcardsView: View {
     @State private var generator = FlashcardGeneratorService()
-    @State private var flashcardVM = FlashcardViewModel()
+    @State var flashcardVM = FlashcardViewModel()
     @State private var showCamera: Bool = false
     @State private var showPhotoPicker: Bool = false
     @State private var showManualEntry: Bool = false

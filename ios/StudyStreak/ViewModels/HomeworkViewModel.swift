@@ -301,18 +301,24 @@ class HomeworkViewModel {
             guard let work = classroomViewModel.courseWork[course.id] else { continue }
             for item in work {
                 guard !existingGCIds.contains(item.id) else { continue }
-                guard let dueDate = item.dueAsDate else { continue }
+
+                let dueDate = item.dueAsDate ?? Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
+                let assignmentType = detectAssignmentType(from: item)
+                let hoursUntilDue = dueDate.timeIntervalSince(Date()) / 3600
+                let priority: Assignment.Priority = hoursUntilDue < 48 ? .high : hoursUntilDue < 120 ? .medium : .low
 
                 let assignment = Assignment(
                     title: item.title,
                     className: course.name,
                     description: item.description ?? "",
                     dueDate: dueDate,
-                    priority: dueDate.timeIntervalSince(Date()) < 86400 * 2 ? .high : .medium,
+                    priority: priority,
                     reminderDate: Calendar.current.date(byAdding: .hour, value: -2, to: dueDate),
                     reminderEnabled: true,
                     googleClassroomCourseId: course.id,
-                    googleClassroomWorkId: item.id
+                    googleClassroomWorkId: item.id,
+                    type: assignmentType,
+                    estimatedMinutes: estimateMinutes(for: assignmentType)
                 )
                 assignments.append(assignment)
                 imported += 1
@@ -328,6 +334,61 @@ class HomeworkViewModel {
 
         if imported == 0 {
             importError = "No new assignments to import"
+        }
+    }
+
+    private func detectAssignmentType(from work: GCCourseWork) -> Assignment.AssignmentType {
+        let titleLower = work.title.lowercased()
+        let descLower = (work.description ?? "").lowercased()
+        let combined = titleLower + " " + descLower
+
+        switch work.workType {
+        case "SHORT_ANSWER_QUESTION", "MULTIPLE_CHOICE_QUESTION":
+            return .quiz
+        default:
+            break
+        }
+
+        if combined.contains("exam") || combined.contains("final") || combined.contains("midterm") || combined.contains("test") {
+            return .exam
+        }
+        if combined.contains("quiz") {
+            return .quiz
+        }
+        if combined.contains("essay") || combined.contains("write") || combined.contains("paper") {
+            return .essay
+        }
+        if combined.contains("project") {
+            return .project
+        }
+        if combined.contains("read") || combined.contains("chapter") {
+            return .reading
+        }
+        if combined.contains("lab") || combined.contains("experiment") {
+            return .lab
+        }
+        if combined.contains("present") || combined.contains("slide") {
+            return .presentation
+        }
+        if combined.contains("worksheet") {
+            return .worksheet
+        }
+
+        return .homework
+    }
+
+    private func estimateMinutes(for type: Assignment.AssignmentType) -> Int {
+        switch type {
+        case .homework: return 30
+        case .essay: return 60
+        case .project: return 90
+        case .quiz: return 20
+        case .exam: return 45
+        case .reading: return 30
+        case .lab: return 45
+        case .presentation: return 60
+        case .worksheet: return 20
+        case .other: return 30
         }
     }
 

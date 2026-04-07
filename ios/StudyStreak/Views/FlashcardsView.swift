@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FlashcardsView: View {
-    @State private var viewModel = FlashcardViewModel()
+    @State var viewModel = FlashcardViewModel()
     @State private var showAddDeck: Bool = false
     @State private var selectedDeck: FlashcardDeck?
     @State private var showStudy: Bool = false
@@ -32,7 +32,7 @@ struct FlashcardsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink {
-                        ScanToFlashcardsView()
+                        ScanToFlashcardsView(flashcardVM: viewModel)
                     } label: {
                         Image(systemName: "doc.text.magnifyingglass")
                             .font(.subheadline)

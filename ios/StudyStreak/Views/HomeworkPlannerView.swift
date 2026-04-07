@@ -927,93 +927,109 @@ struct HomeworkPlannerView: View {
 
     private var importSheet: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                if !classroomViewModel.isSignedIn {
-                    VStack(spacing: 16) {
-                        Image(systemName: "building.columns.fill")
-                            .font(.system(size: 56))
-                            .foregroundStyle(.blue)
+            ScrollView {
+                VStack(spacing: 24) {
+                    if !classroomViewModel.isSignedIn {
+                        VStack(spacing: 16) {
+                            Image(systemName: "building.columns.fill")
+                                .font(.system(size: 56))
+                                .foregroundStyle(.blue)
 
-                        Text("Connect Google Classroom")
-                            .font(.title3.bold())
+                            Text("Connect Google Classroom")
+                                .font(.title3.bold())
 
-                        Text("Sign in to import your assignments automatically")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                            Text("Sign in to import your assignments automatically")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
 
-                        Button {
-                            classroomViewModel.signIn(as: .student)
-                        } label: {
-                            Label("Sign In", systemImage: "arrow.right.circle.fill")
+                            Button {
+                                classroomViewModel.signIn(as: .student)
+                            } label: {
+                                Label("Sign In", systemImage: "arrow.right.circle.fill")
+                                    .font(.body.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(.blue)
+                                    .foregroundStyle(.white)
+                                    .clipShape(.rect(cornerRadius: 14))
+                            }
+                            .padding(.horizontal, 40)
+                        }
+                        .padding(.top, 40)
+                    } else if classroomViewModel.isLoading || classroomViewModel.isSyncing {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.large)
+                            Text("Loading courses...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 60)
+                    } else {
+                        VStack(spacing: 16) {
+                            Image(systemName: "arrow.down.doc.fill")
+                                .font(.system(size: 44))
+                                .foregroundStyle(.green)
+
+                            Text("Import Homework")
+                                .font(.title3.bold())
+
+                            Text("Pull assignments from your Google Classroom courses")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+
+                            if !classroomViewModel.courses.isEmpty {
+                                importCourseSummary
+                            }
+
+                            if let error = viewModel.importError {
+                                HStack(spacing: 8) {
+                                    Image(systemName: error.contains("No new") ? "checkmark.circle.fill" : "info.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(error.contains("No new") ? .green : .orange)
+                                    Text(error)
+                                        .font(.caption)
+                                        .foregroundStyle(error.contains("No new") ? .green : .orange)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background((error.contains("No new") ? Color.green : Color.orange).opacity(0.08))
+                                .clipShape(.rect(cornerRadius: 10))
+                                .padding(.horizontal)
+                            }
+
+                            Button {
+                                viewModel.importFromGoogleClassroom(classroomViewModel: classroomViewModel)
+                                if viewModel.importError == nil {
+                                    showImportSheet = false
+                                }
+                            } label: {
+                                Group {
+                                    if viewModel.isImportingFromClassroom {
+                                        ProgressView()
+                                            .tint(.white)
+                                    } else {
+                                        Label("Import All Homework", systemImage: "arrow.down.circle.fill")
+                                    }
+                                }
                                 .font(.body.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
-                                .background(.blue)
+                                .background(.green)
                                 .foregroundStyle(.white)
                                 .clipShape(.rect(cornerRadius: 14))
-                        }
-                        .padding(.horizontal, 40)
-                    }
-                    .padding(.top, 40)
-                } else if classroomViewModel.isLoading {
-                    ProgressView("Loading courses...")
-                        .padding(.top, 60)
-                } else {
-                    VStack(spacing: 16) {
-                        Image(systemName: "arrow.down.doc.fill")
-                            .font(.system(size: 44))
-                            .foregroundStyle(.green)
-
-                        Text("Import Assignments")
-                            .font(.title3.bold())
-
-                        Text("Pull assignments from your Google Classroom courses")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-
-                        if let error = viewModel.importError {
-                            Text(error)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal)
-                        }
-
-                        Button {
-                            viewModel.importFromGoogleClassroom(classroomViewModel: classroomViewModel)
-                            if viewModel.importError == nil {
-                                showImportSheet = false
                             }
-                        } label: {
-                            Group {
-                                if viewModel.isImportingFromClassroom {
-                                    ProgressView()
-                                        .tint(.white)
-                                } else {
-                                    Label("Import Now", systemImage: "arrow.down.circle.fill")
-                                }
-                            }
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(.green)
-                            .foregroundStyle(.white)
-                            .clipShape(.rect(cornerRadius: 14))
+                            .disabled(viewModel.isImportingFromClassroom)
+                            .padding(.horizontal, 40)
                         }
-                        .disabled(viewModel.isImportingFromClassroom)
-                        .padding(.horizontal, 40)
-
-                        Text("\(classroomViewModel.courses.count) courses available")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        .padding(.top, 24)
                     }
-                    .padding(.top, 40)
                 }
-
-                Spacer()
+                .padding(.horizontal)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal)
             .navigationTitle("Import")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1027,7 +1043,91 @@ struct HomeworkPlannerView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private var importCourseSummary: some View {
+        VStack(spacing: 8) {
+            let existingIds = Set(viewModel.assignments.compactMap(\.googleClassroomWorkId))
+            let totalWork = classroomViewModel.courseWork.values.flatMap { $0 }
+            let newCount = totalWork.filter { !existingIds.contains($0.id) }.count
+
+            HStack(spacing: 16) {
+                VStack(spacing: 4) {
+                    Text("\(classroomViewModel.courses.count)")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .foregroundStyle(.blue)
+                    Text("Courses")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+
+                VStack(spacing: 4) {
+                    Text("\(totalWork.count)")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .foregroundStyle(.orange)
+                    Text("Total")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+
+                VStack(spacing: 4) {
+                    Text("\(newCount)")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .foregroundStyle(.green)
+                    Text("New")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+            .padding(.horizontal)
+
+            ForEach(classroomViewModel.courses) { course in
+                let courseWorkCount = classroomViewModel.courseWork[course.id]?.count ?? 0
+                let newItems = (classroomViewModel.courseWork[course.id] ?? []).filter { !existingIds.contains($0.id) }.count
+
+                if courseWorkCount > 0 {
+                    HStack(spacing: 10) {
+                        Image(systemName: "building.columns.fill")
+                            .font(.caption)
+                            .foregroundStyle(.blue)
+                            .frame(width: 24)
+
+                        Text(course.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        if newItems > 0 {
+                            Text("\(newItems) new")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.1))
+                                .clipShape(Capsule())
+                        }
+
+                        Text("\(courseWorkCount) items")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(.rect(cornerRadius: 10))
+                    .padding(.horizontal)
+                }
+            }
+        }
     }
 }
 

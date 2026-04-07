@@ -9,6 +9,7 @@ struct FlashcardStudyView: View {
     @State private var showConfetti: Bool = false
     @State private var swipeHint: Flashcard.Rating?
     @State private var streakPulse: Bool = false
+    @State private var cardId: UUID = UUID()
 
     var body: some View {
         ZStack {
@@ -186,11 +187,14 @@ struct FlashcardStudyView: View {
             cardOpacity = 0
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            isFlipped = false
             viewModel.rateCard(rating)
             dragOffset = .zero
-            cardOpacity = 1
-            isFlipped = false
             swipeHint = nil
+            cardId = UUID()
+            withAnimation(.spring(duration: 0.3)) {
+                cardOpacity = 1
+            }
             if rating == .good || rating == .easy {
                 streakPulse.toggle()
             }
@@ -199,31 +203,33 @@ struct FlashcardStudyView: View {
 
     private func cardView(_ card: Flashcard) -> some View {
         Button {
-            withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
+            withAnimation(.spring(duration: 0.5, bounce: 0.15)) {
                 isFlipped.toggle()
                 viewModel.flipCard()
             }
         } label: {
             ZStack {
-                if !isFlipped {
-                    cardFace(card: card, showingAnswer: false)
-                        .transition(.opacity)
-                } else {
-                    cardFace(card: card, showingAnswer: true)
-                        .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-                        .transition(.opacity)
-                }
+                cardFace(card: card, showingAnswer: false)
+                    .opacity(isFlipped ? 0 : 1)
+                    .rotation3DEffect(
+                        .degrees(isFlipped ? -90 : 0),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.4
+                    )
+
+                cardFace(card: card, showingAnswer: true)
+                    .opacity(isFlipped ? 1 : 0)
+                    .rotation3DEffect(
+                        .degrees(isFlipped ? 0 : 90),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.4
+                    )
             }
-            .animation(.spring(duration: 0.45, bounce: 0.15), value: isFlipped)
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .frame(height: 360)
-        .rotation3DEffect(
-            .degrees(isFlipped ? 180 : 0),
-            axis: (x: 0, y: 1, z: 0),
-            perspective: 0.4
-        )
+        .id(cardId)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: isFlipped)
     }
 
@@ -390,11 +396,12 @@ struct FlashcardStudyView: View {
 
     private func rateAndAdvance(_ rating: Flashcard.Rating) {
         withAnimation(.spring(duration: 0.35)) {
-            isFlipped = false
             cardOpacity = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            isFlipped = false
             viewModel.rateCard(rating)
+            cardId = UUID()
             withAnimation(.spring(duration: 0.3)) {
                 cardOpacity = 1
             }
