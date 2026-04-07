@@ -258,7 +258,7 @@ class BrightspaceViewModel {
         let courses = activeCourses
         guard !courses.isEmpty else { return }
 
-        let totalTasks = courses.count * 5
+        let totalTasks = courses.count * 6
         var completedTasks = 0
 
         await withTaskGroup(of: Void.self) { group in
@@ -287,6 +287,11 @@ class BrightspaceViewModel {
                 }
                 group.addTask {
                     await self.loadCalendarEvents(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
+                group.addTask {
+                    await self.loadDiscussionForums(for: orgId)
                     completedTasks += 1
                     self.syncProgress = Double(completedTasks) / Double(totalTasks)
                 }
@@ -794,6 +799,53 @@ class BrightspaceViewModel {
         return gradedCourses.reduce(0, +) / Double(gradedCourses.count)
     }
 
+    var workloadScore: WorkloadLevel {
+        let overdue = overdueAssignments().count
+        let dueToday = dueTodayCount
+        let dueTomorrow = dueTomorrowCount
+        let thisWeek = thisWeekAssignmentCount
+
+        let score = overdue * 4 + dueToday * 3 + dueTomorrow * 2 + thisWeek
+        if score >= 10 { return .heavy }
+        if score >= 5 { return .moderate }
+        if score >= 1 { return .light }
+        return .clear
+    }
+
+    enum WorkloadLevel: String {
+        case clear = "All Clear"
+        case light = "Light"
+        case moderate = "Moderate"
+        case heavy = "Heavy"
+
+        var icon: String {
+            switch self {
+            case .clear: return "checkmark.seal.fill"
+            case .light: return "leaf.fill"
+            case .moderate: return "flame.fill"
+            case .heavy: return "bolt.fill"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .clear: return .green
+            case .light: return .blue
+            case .moderate: return .orange
+            case .heavy: return .red
+            }
+        }
+
+        var suggestion: String {
+            switch self {
+            case .clear: return "No pending deadlines. Great time to review or get ahead!"
+            case .light: return "A few things coming up. Stay on track and you'll be fine."
+            case .moderate: return "Several deadlines approaching. Prioritize the most urgent ones."
+            case .heavy: return "Heavy workload ahead! Focus on overdue items first, then today's deadlines."
+            }
+        }
+    }
+
     var urgentItemsCount: Int {
         let dueTodayOrTomorrow = upcomingAssignments().filter { item in
             guard let due = item.folder.dueAsDate else { return false }
@@ -828,6 +880,16 @@ class BrightspaceViewModel {
             }
         case .overdue:
             return overdueAssignments()
+        }
+    }
+
+    var totalDiscussionForums: Int {
+        discussionForums.values.reduce(0) { $0 + $1.count }
+    }
+
+    var totalDiscussionTopics: Int {
+        discussionForums.values.reduce(0) { total, forums in
+            total + forums.reduce(0) { $0 + ($1.topics?.count ?? 0) }
         }
     }
 

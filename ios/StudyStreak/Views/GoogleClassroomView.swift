@@ -290,6 +290,7 @@ struct GoogleClassroomView: View {
                         switch viewModel.selectedTab {
                         case .upcoming:
                             focusNowCard
+                            workloadCard
                             todaySummaryCard
                             studentProgressCard
                             weeklyTimeline
@@ -351,6 +352,54 @@ struct GoogleClassroomView: View {
         case .announcements: return "megaphone.fill"
         case .grades: return "checkmark.seal.fill"
         }
+    }
+
+    // MARK: - Workload Card
+
+    @ViewBuilder
+    private var workloadCard: some View {
+        let level = viewModel.workloadScore
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(level.color.opacity(0.12))
+                    .frame(width: 44, height: 44)
+                Image(systemName: level.icon)
+                    .font(.title3)
+                    .foregroundStyle(level.color)
+                    .symbolEffect(.bounce, value: level.rawValue)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("Workload")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(level.rawValue)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(level.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(level.color.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+                Text(level.tip)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(level.color.opacity(0.15), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Focus Now Card
@@ -1335,6 +1384,7 @@ struct GoogleClassroomView: View {
     @ViewBuilder
     private var gradesSection: some View {
         let graded = viewModel.gradedWork.filter { $0.submission.assignedGrade != nil }
+        let summaries = viewModel.courseGradeSummaries
         if graded.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "chart.bar.doc.horizontal")
@@ -1352,7 +1402,26 @@ struct GoogleClassroomView: View {
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 gradesSummaryCard(graded: graded)
-                courseGradeBreakdown(graded: graded)
+
+                if !summaries.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "building.columns.fill")
+                                .font(.caption)
+                                .foregroundStyle(.blue)
+                            Text("By Course")
+                                .font(.subheadline.bold())
+                            Spacer()
+                        }
+
+                        ForEach(summaries) { summary in
+                            GCCourseGradeRow(summary: summary)
+                        }
+                    }
+                    .padding(14)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(.rect(cornerRadius: 14))
+                }
 
                 Text("\(graded.count) Graded Assignments")
                     .font(.subheadline.weight(.medium))
@@ -2185,5 +2254,64 @@ private struct GradeCard: View {
         if pct >= 0.9 { return .green }
         if pct >= 0.7 { return .orange }
         return .red
+    }
+}
+
+private struct GCCourseGradeRow: View {
+    let summary: GCCourseGradeSummary
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(summary.color.gradient)
+                .frame(width: 40, height: 40)
+                .overlay {
+                    Text(String(summary.name.prefix(2)).uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(summary.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("\(summary.gradedCount)/\(summary.totalCount) graded")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(summary.letter)
+                    .font(.headline.bold())
+                    .foregroundStyle(letterColor)
+                Text("\(Int(summary.average))%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(.quaternarySystemFill))
+                    Capsule()
+                        .fill(summary.color.gradient)
+                        .frame(width: max(0, geo.size.width * summary.average / 100))
+                }
+            }
+            .frame(width: 50, height: 6)
+        }
+    }
+
+    private var letterColor: Color {
+        switch summary.letter {
+        case "A", "A-": return .green
+        case "B+", "B", "B-": return .blue
+        case "C+", "C", "C-": return .orange
+        default: return .red
+        }
     }
 }

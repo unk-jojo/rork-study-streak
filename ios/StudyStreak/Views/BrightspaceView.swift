@@ -38,6 +38,23 @@ struct BrightspaceView: View {
         ("Arizona State University", "myasucourses.asu.edu"),
         ("University of Minnesota", "umn.brightspace.com"),
         ("Brigham Young University", "byu.brightspace.com"),
+        ("University of Toronto", "q.utoronto.ca"),
+        ("Ryerson/TMU", "courses.torontomu.ca"),
+        ("Carleton University", "brightspace.carleton.ca"),
+        ("University of Ottawa", "uottawa.brightspace.com"),
+        ("Dalhousie University", "dal.brightspace.com"),
+        ("University of Alberta", "eclass.srv.ualberta.ca"),
+        ("University of Calgary", "d2l.ucalgary.ca"),
+        ("University of Manitoba", "universityofmanitoba.desire2learn.com"),
+        ("BCIT", "learn.bcit.ca"),
+        ("Capilano University", "capilanou.brightspace.com"),
+        ("Red River College", "redrivercollege.brightspace.com"),
+        ("SAIT", "sait.brightspace.com"),
+        ("NAIT", "nait.brightspace.com"),
+        ("Holland College", "hollandcollege.brightspace.com"),
+        ("University of Michigan", "umich.instructure.com"),
+        ("Penn State", "psu.instructure.com"),
+        ("Ohio State University", "osu.instructure.com"),
     ]
 
     private var filteredSuggestions: [(name: String, url: String)] {
@@ -805,6 +822,7 @@ struct BrightspaceView: View {
         VStack(spacing: 14) {
             if !viewModel.activeCourses.isEmpty {
                 quickStatsRow
+                workloadCard
             }
 
             if let focus = viewModel.focusNowItem {
@@ -843,12 +861,64 @@ struct BrightspaceView: View {
                 recentAnnouncementsCard(recentNews)
             }
 
+            if viewModel.totalDiscussionForums > 0 {
+                discussionHighlightCard
+            }
+
             if !viewModel.courseCompletionStats.isEmpty {
                 courseProgressSection
             }
 
             studyInsightsCard
         }
+    }
+
+    // MARK: - Workload Card
+
+    @ViewBuilder
+    private var workloadCard: some View {
+        let level = viewModel.workloadScore
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(level.color.opacity(0.12))
+                    .frame(width: 44, height: 44)
+                Image(systemName: level.icon)
+                    .font(.title3)
+                    .foregroundStyle(level.color)
+                    .symbolEffect(.bounce, value: level.rawValue)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("Workload")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(level.rawValue)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(level.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(level.color.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+                Text(level.suggestion)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(level.color.opacity(0.15), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Focus Now Card
@@ -1658,6 +1728,51 @@ struct BrightspaceView: View {
                     )
             )
         }
+    }
+
+    // MARK: - Discussion Highlight
+
+    @ViewBuilder
+    private var discussionHighlightCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.caption)
+                    .foregroundStyle(.cyan)
+                Text("Discussions")
+                    .font(.subheadline.bold())
+                Spacer()
+                Text("\(viewModel.totalDiscussionForums) forums")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+
+            let forumsWithTopics = viewModel.activeCourses.compactMap { enrollment -> (name: String, count: Int)? in
+                let forums = viewModel.forumsForCourse(enrollment.orgUnit.id)
+                let topicCount = forums.reduce(0) { $0 + ($1.topics?.count ?? 0) }
+                guard topicCount > 0 else { return nil }
+                return (name: enrollment.orgUnit.name, count: topicCount)
+            }
+
+            ForEach(forumsWithTopics.prefix(3), id: \.name) { item in
+                HStack(spacing: 10) {
+                    Image(systemName: "text.bubble")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.cyan.opacity(0.7))
+                        .frame(width: 20)
+                    Text(item.name)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                    Spacer()
+                    Text("\(item.count) topics")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
     }
 
     private func isRecentNews(_ news: BSNewsItem) -> Bool {

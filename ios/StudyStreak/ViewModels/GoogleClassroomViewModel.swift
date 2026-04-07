@@ -637,6 +637,88 @@ class GoogleClassroomViewModel {
         return nil
     }
 
+    var workloadScore: GCWorkloadLevel {
+        let overdue = overdueAssignments().count
+        let dueToday = dueTodayAssignments().count
+        let thisWeek = thisWeekAssignmentCount
+
+        let score = overdue * 4 + dueToday * 3 + thisWeek
+        if score >= 10 { return .heavy }
+        if score >= 5 { return .moderate }
+        if score >= 1 { return .light }
+        return .clear
+    }
+
+    enum GCWorkloadLevel: String {
+        case clear = "All Clear"
+        case light = "Light"
+        case moderate = "Moderate"
+        case heavy = "Heavy"
+
+        var icon: String {
+            switch self {
+            case .clear: return "checkmark.seal.fill"
+            case .light: return "leaf.fill"
+            case .moderate: return "flame.fill"
+            case .heavy: return "bolt.fill"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .clear: return .green
+            case .light: return .blue
+            case .moderate: return .orange
+            case .heavy: return .red
+            }
+        }
+
+        var tip: String {
+            switch self {
+            case .clear: return "You're all caught up! Review past material or get ahead."
+            case .light: return "A few items on your plate. Steady pace will keep you on track."
+            case .moderate: return "Several deadlines coming up. Prioritize and stay focused."
+            case .heavy: return "Heavy workload! Tackle overdue items first, then today's tasks."
+            }
+        }
+    }
+
+    func gradeLetter(for percentage: Double) -> String {
+        switch percentage {
+        case 93...200: return "A"
+        case 90..<93: return "A-"
+        case 87..<90: return "B+"
+        case 83..<87: return "B"
+        case 80..<83: return "B-"
+        case 77..<80: return "C+"
+        case 73..<77: return "C"
+        case 70..<73: return "C-"
+        case 67..<70: return "D+"
+        case 60..<67: return "D"
+        default: return "F"
+        }
+    }
+
+    var courseGradeSummaries: [GCCourseGradeSummary] {
+        let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
+        return courses.compactMap { course in
+            guard let avg = courseGradeAverage(for: course.id) else { return nil }
+            let workCount = courseWork[course.id]?.count ?? 0
+            let gradedCount = courseWork[course.id]?.filter { submissions[$0.id]?.assignedGrade != nil }.count ?? 0
+            let hash = abs(course.id.hashValue)
+            let color = courseColors[hash % courseColors.count]
+            return GCCourseGradeSummary(
+                courseId: course.id,
+                name: course.name,
+                average: avg,
+                gradedCount: gradedCount,
+                totalCount: workCount,
+                letter: gradeLetter(for: avg),
+                color: color
+            )
+        }.sorted { $0.average > $1.average }
+    }
+
     var overallGradeAverage: Double? {
         var totalGrade: Double = 0
         var totalMax: Double = 0
@@ -792,6 +874,18 @@ struct CourseAverage {
     let name: String
     let average: Double
     let color: Color
+}
+
+struct GCCourseGradeSummary: Identifiable {
+    let courseId: String
+    let name: String
+    let average: Double
+    let gradedCount: Int
+    let totalCount: Int
+    let letter: String
+    let color: Color
+
+    var id: String { courseId }
 }
 
 struct GCWeekDay {
