@@ -6,8 +6,10 @@ struct BrightspaceView: View {
 
     var body: some View {
         Group {
-            if !viewModel.isSignedIn {
+            if !viewModel.isSignedIn && !viewModel.sessionExpired {
                 signInView
+            } else if viewModel.sessionExpired {
+                sessionExpiredView
             } else {
                 connectedView
             }
@@ -36,6 +38,112 @@ struct BrightspaceView: View {
                 await viewModel.refreshIfNeeded()
             }
         }
+    }
+
+    private var sessionExpiredView: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Spacer().frame(height: 40)
+
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.12))
+                        .frame(width: 100, height: 100)
+
+                    Image(systemName: "exclamationmark.arrow.circlepath")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.orange)
+                        .symbolEffect(.bounce, options: .nonRepeating)
+                }
+
+                VStack(spacing: 8) {
+                    Text("Session Expired")
+                        .font(.title2.bold())
+
+                    Text("Your Brightspace session has expired.\nSign in again to continue syncing.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                if let profile = viewModel.userProfile {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 40, height: 40)
+                            Text(String(profile.displayName.prefix(2)).uppercased())
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(profile.displayName)
+                                .font(.subheadline.weight(.medium))
+                            Text(viewModel.institutionURL)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(.rect(cornerRadius: 14))
+                    .padding(.horizontal)
+                }
+
+                Button {
+                    viewModel.reconnect()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.right.circle.fill")
+                        Text("Sign In Again")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                    )
+                    .clipShape(.rect(cornerRadius: 14))
+                }
+                .padding(.horizontal)
+
+                Button(role: .destructive) {
+                    viewModel.signOut()
+                } label: {
+                    Text("Sign Out Instead")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                if !viewModel.activeCourses.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(.blue)
+                            Text("Your cached data is still available")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("\(viewModel.activeCourses.count) courses · \(viewModel.totalUpcomingCount) upcoming")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.blue.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 12))
+                    .padding(.horizontal)
+                }
+
+                Spacer()
+            }
+        }
+        .background(Color(.systemGroupedBackground))
     }
 
     private var signInView: some View {
@@ -89,12 +197,18 @@ struct BrightspaceView: View {
                                 .keyboardType(.URL)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    if !viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        viewModel.startWebLogin()
+                                    }
+                                }
                         }
                         .padding(14)
                         .background(Color(.secondarySystemGroupedBackground))
                         .clipShape(.rect(cornerRadius: 12))
 
-                        Text("Enter the URL you use to access Brightspace")
+                        Text("Enter the URL you use to access Brightspace (e.g. myschool.brightspace.com)")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 4)
@@ -134,6 +248,17 @@ struct BrightspaceView: View {
                     .padding(.horizontal)
                 }
 
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("How it works")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 4)
+
+                    signInStep(number: 1, text: "Enter your school's Brightspace URL above")
+                    signInStep(number: 2, text: "Sign in with your school credentials")
+                    signInStep(number: 3, text: "Your courses, grades, and assignments sync automatically")
+                }
+                .padding(.horizontal)
+
                 VStack(spacing: 10) {
                     featureRow(icon: "book.fill", title: "Course Sync", subtitle: "Import all your enrolled courses")
                     featureRow(icon: "chart.bar.fill", title: "Live Grades", subtitle: "Track grades across all classes")
@@ -161,6 +286,23 @@ struct BrightspaceView: View {
             }
         }
         .background(Color(.systemGroupedBackground))
+    }
+
+    private func signInStep(number: Int, text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(number)")
+                .font(.caption2.bold())
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(Color.orange.gradient)
+                .clipShape(Circle())
+
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Spacer()
+        }
     }
 
     private func featureRow(icon: String, title: String, subtitle: String) -> some View {
@@ -196,6 +338,44 @@ struct BrightspaceView: View {
 
                 if viewModel.isSyncing {
                     syncingBanner
+                }
+
+                if let error = viewModel.errorMessage, !viewModel.isSyncing {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            Task { await viewModel.loadInitialData() }
+                        } label: {
+                            Text("Retry")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.red.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 12))
+                }
+
+                if viewModel.failedCourseLoads > 0 && !viewModel.isSyncing && viewModel.errorMessage == nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                        Text("Some data failed to load. Pull to refresh.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(Color.yellow.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 10))
                 }
 
                 tabBar
@@ -250,12 +430,23 @@ struct BrightspaceView: View {
     // MARK: - Syncing Banner
 
     private var syncingBanner: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text("Syncing your courses...")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Spacer()
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Syncing your courses...")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if viewModel.syncProgress > 0 && viewModel.syncProgress < 1 {
+                    Text("\(Int(viewModel.syncProgress * 100))%")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            ProgressView(value: viewModel.syncProgress)
+                .progressViewStyle(.linear)
+                .tint(.orange)
         }
         .padding(12)
         .background(Color.orange.opacity(0.08))

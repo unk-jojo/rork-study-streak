@@ -21,6 +21,7 @@ class BrightspaceService: NSObject {
     private let userProfileKey = "bs_user_profile"
     private let authModeKey = "bs_auth_mode"
     private let cookieDataKey = "bs_cookie_data"
+    private let apiVersionKey = "bs_api_version"
 
     private let authEndpoint = "https://auth.brightspace.com/oauth2/auth"
     private let tokenEndpoint = "https://auth.brightspace.com/core/connect/token"
@@ -39,6 +40,8 @@ class BrightspaceService: NSObject {
     private var cachedToken: String?
     private var tokenExpiry: Date?
     private var isRefreshing = false
+    private var detectedAPIVersion: String = "1.50"
+
     private lazy var cookieSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.httpCookieAcceptPolicy = .always
@@ -54,6 +57,9 @@ class BrightspaceService: NSObject {
         let expiryTimestamp = database.getDouble(forKey: tokenExpiryKey)
         if expiryTimestamp > 0 {
             tokenExpiry = Date(timeIntervalSince1970: expiryTimestamp)
+        }
+        if let savedVersion = database.getString(forKey: apiVersionKey), !savedVersion.isEmpty {
+            detectedAPIVersion = savedVersion
         }
         restoreSavedCookies()
     }
@@ -103,8 +109,11 @@ class BrightspaceService: NSObject {
         if !cleaned.hasPrefix("https://") && !cleaned.hasPrefix("http://") {
             cleaned = "https://\(cleaned)"
         }
-        if cleaned.hasSuffix("/") {
+        while cleaned.hasSuffix("/") {
             cleaned = String(cleaned.dropLast())
+        }
+        if cleaned.hasSuffix("/d2l") {
+            cleaned = String(cleaned.dropLast(3))
         }
         return cleaned
     }
@@ -262,44 +271,53 @@ class BrightspaceService: NSObject {
 
     // MARK: - Authenticated Requests
 
-    private func authenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
+    private func authenticatedRequest(url: String, retryCount: Int = 0) async throws -> (Data, HTTPURLResponse) {
         switch currentAuthMode {
         case .oauth2:
-            return try await oauthAuthenticatedRequest(url: url)
+            return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount)
         case .cookieSession:
-            return try await cookieAuthenticatedRequest(url: url)
+            return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount)
         }
     }
 
-    private func oauthAuthenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
+    private func oauthAuthenticatedRequest(url: String, retryCount: Int = 0) async throws -> (Data, HTTPURLResponse) {
         let token = try await getValidAccessToken()
 
-        var request = URLRequest(url: URL(string: url)!)
+        guard let requestURL = URL(string: url) else {
+            throw BrightspaceError.apiFailed("Invalid URL: \(url)")
+        }
+
+        var request = URLRequest(url: requestURL)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 30
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw BrightspaceError.apiFailed
-        }
-
-        if httpResponse.statusCode == 401 {
-            try await refreshAccessToken()
-            let newToken = try await getValidAccessToken()
-            request.setValue("Bearer \(newToken)", forHTTPHeaderField: "Authorization")
-            let (retryData, retryResponse) = try await URLSession.shared.data(for: request)
-            guard let retryHttp = retryResponse as? HTTPURLResponse else {
-                throw BrightspaceError.apiFailed
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw BrightspaceError.apiFailed("Invalid response")
             }
-            return (retryData, retryHttp)
-        }
 
-        return (data, httpResponse)
+            if httpResponse.statusCode == 401 && retryCount < 1 {
+                try await refreshAccessToken()
+                return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+            }
+
+            return (data, httpResponse)
+        } catch let error as BrightspaceError {
+            throw error
+        } catch {
+            if retryCount < 2 {
+                try await Task.sleep(for: .seconds(1))
+                return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+            }
+            throw BrightspaceError.networkError(error.localizedDescription)
+        }
     }
 
-    private func cookieAuthenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
+    private func cookieAuthenticatedRequest(url: String, retryCount: Int = 0) async throws -> (Data, HTTPURLResponse) {
         guard let requestURL = URL(string: url) else {
-            throw BrightspaceError.apiFailed
+            throw BrightspaceError.apiFailed("Invalid URL: \(url)")
         }
 
         var request = URLRequest(url: requestURL)
@@ -313,17 +331,35 @@ class BrightspaceService: NSObject {
             }
         }
 
-        let (data, response) = try await cookieSession.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw BrightspaceError.apiFailed
-        }
+        do {
+            let (data, response) = try await cookieSession.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw BrightspaceError.apiFailed("Invalid response")
+            }
 
-        if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-            database.setBool(false, forKey: "bs_cookie_logged_in")
-            throw BrightspaceError.sessionExpired
-        }
+            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
+                database.setBool(false, forKey: "bs_cookie_logged_in")
+                throw BrightspaceError.sessionExpired
+            }
 
-        return (data, httpResponse)
+            if httpResponse.statusCode == 302 || httpResponse.statusCode == 301 {
+                if let location = httpResponse.value(forHTTPHeaderField: "Location"),
+                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") {
+                    database.setBool(false, forKey: "bs_cookie_logged_in")
+                    throw BrightspaceError.sessionExpired
+                }
+            }
+
+            return (data, httpResponse)
+        } catch let error as BrightspaceError {
+            throw error
+        } catch {
+            if retryCount < 2 {
+                try await Task.sleep(for: .seconds(1))
+                return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+            }
+            throw BrightspaceError.networkError(error.localizedDescription)
+        }
     }
 
     // MARK: - API Methods
@@ -335,16 +371,28 @@ class BrightspaceService: NSObject {
 
         var allEnrollments: [BSMyEnrollment] = []
         var bookmark: String? = nil
+        var pageCount = 0
+        let maxPages = 10
 
         repeat {
-            var urlString = "\(baseURL)/d2l/api/lp/1.50/enrollments/myenrollments/?orgUnitTypeId=3"
+            var urlString = "\(baseURL)/d2l/api/lp/\(detectedAPIVersion)/enrollments/myenrollments/?orgUnitTypeId=3"
             if let bookmark {
                 urlString += "&bookmark=\(bookmark)"
             }
 
             let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+
+            if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
+                detectedAPIVersion = "1.28"
+                database.setString(detectedAPIVersion, forKey: apiVersionKey)
+                return try await fetchMyEnrollments()
+            }
+
             guard httpResponse.statusCode == 200 else {
-                throw BrightspaceError.apiFailed
+                if httpResponse.statusCode == 403 {
+                    throw BrightspaceError.sessionExpired
+                }
+                throw BrightspaceError.apiFailed("Failed to fetch enrollments (HTTP \(httpResponse.statusCode))")
             }
 
             let response = try JSONDecoder().decode(BSMyEnrollmentsResponse.self, from: data)
@@ -357,7 +405,9 @@ class BrightspaceService: NSObject {
             } else {
                 bookmark = nil
             }
-        } while bookmark != nil
+
+            pageCount += 1
+        } while bookmark != nil && pageCount < maxPages
 
         return allEnrollments
     }
@@ -367,14 +417,12 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/grades/values/myGradeValues/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/grades/values/myGradeValues/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
 
-        let response = try JSONDecoder().decode([BSGradeValue].self, from: data)
-        return response
+        guard httpResponse.statusCode == 200 else { return [] }
+
+        return try JSONDecoder().decode([BSGradeValue].self, from: data)
     }
 
     func fetchDropboxFolders(orgUnitId: Int) async throws -> [BSDropboxFolder] {
@@ -382,14 +430,12 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/dropbox/folders/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/dropbox/folders/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
 
-        let folders = try JSONDecoder().decode([BSDropboxFolder].self, from: data)
-        return folders
+        guard httpResponse.statusCode == 200 else { return [] }
+
+        return try JSONDecoder().decode([BSDropboxFolder].self, from: data)
     }
 
     func fetchNews(orgUnitId: Int) async throws -> [BSNewsItem] {
@@ -397,14 +443,12 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/news/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/news/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
 
-        let items = try JSONDecoder().decode([BSNewsItem].self, from: data)
-        return items
+        guard httpResponse.statusCode == 200 else { return [] }
+
+        return try JSONDecoder().decode([BSNewsItem].self, from: data)
     }
 
     func fetchWhoAmI() async throws -> BSWhoAmIResponse {
@@ -412,10 +456,17 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/lp/1.50/users/whoami"
+        let urlString = "\(baseURL)/d2l/api/lp/\(detectedAPIVersion)/users/whoami"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+
+        if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
+            detectedAPIVersion = "1.28"
+            database.setString(detectedAPIVersion, forKey: apiVersionKey)
+            return try await fetchWhoAmI()
+        }
+
         guard httpResponse.statusCode == 200 else {
-            throw BrightspaceError.apiFailed
+            throw BrightspaceError.apiFailed("Failed to fetch profile (HTTP \(httpResponse.statusCode))")
         }
 
         let profile = try JSONDecoder().decode(BSWhoAmIResponse.self, from: data)
@@ -428,11 +479,10 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/content/root/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/content/root/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
+
+        guard httpResponse.statusCode == 200 else { return [] }
 
         return try JSONDecoder().decode([BSContentModule].self, from: data)
     }
@@ -442,11 +492,10 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/discussions/forums/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/discussions/forums/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
+
+        guard httpResponse.statusCode == 200 else { return [] }
 
         return try JSONDecoder().decode([BSDiscussionForum].self, from: data)
     }
@@ -456,13 +505,23 @@ class BrightspaceService: NSObject {
             throw BrightspaceError.missingConfiguration
         }
 
-        let urlString = "\(baseURL)/d2l/api/le/1.50/\(orgUnitId)/calendar/events/"
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/calendar/events/"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
+
+        guard httpResponse.statusCode == 200 else { return [] }
 
         return try JSONDecoder().decode([BSCalendarEvent].self, from: data)
+    }
+
+    func validateConnection() async -> Bool {
+        guard let baseURL = institutionBaseURL else { return false }
+        let urlString = "\(baseURL)/d2l/api/lp/\(detectedAPIVersion)/users/whoami"
+        do {
+            let (_, httpResponse) = try await authenticatedRequest(url: urlString)
+            return httpResponse.statusCode == 200
+        } catch {
+            return false
+        }
     }
 
     func signOut() {

@@ -20,6 +20,9 @@ class BrightspaceViewModel {
     var signInError: String?
     var userProfile: BSWhoAmIResponse?
     var lastSyncedAt: Date?
+    var sessionExpired: Bool = false
+    var syncProgress: Double = 0
+    var failedCourseLoads: Int = 0
 
     var institutionURL: String = ""
     var clientId: String = ""
@@ -94,6 +97,7 @@ class BrightspaceViewModel {
         }
         saveInstitutionURL()
         signInError = nil
+        sessionExpired = false
         showWebLogin = true
     }
 
@@ -102,6 +106,7 @@ class BrightspaceViewModel {
         isSignedIn = true
         showWebLogin = false
         signInError = nil
+        sessionExpired = false
         Task {
             await loadInitialData()
         }
@@ -159,6 +164,7 @@ class BrightspaceViewModel {
                 do {
                     _ = try await self.service.exchangeCodeForToken(code: code)
                     self.isSignedIn = true
+                    self.sessionExpired = false
                     await self.loadInitialData()
                 } catch {
                     self.signInError = error.localizedDescription
@@ -185,6 +191,7 @@ class BrightspaceViewModel {
     func signOut() {
         service.signOut()
         isSignedIn = false
+        sessionExpired = false
         enrollments = []
         gradeValues = [:]
         dropboxFolders = [:]
@@ -194,16 +201,29 @@ class BrightspaceViewModel {
         calendarEvents = [:]
         userProfile = nil
         signInError = nil
+        errorMessage = nil
         authSession = nil
         contextProvider = nil
         courseSearchText = ""
         selectedCourseDetail = nil
+        syncProgress = 0
+        failedCourseLoads = 0
+    }
+
+    func reconnect() {
+        sessionExpired = false
+        signInError = nil
+        errorMessage = nil
+        startWebLogin()
     }
 
     // MARK: - Data Loading
 
     func loadInitialData() async {
         isSyncing = true
+        syncProgress = 0
+        failedCourseLoads = 0
+        errorMessage = nil
         defer {
             isSyncing = false
             lastSyncedAt = Date()
@@ -211,21 +231,54 @@ class BrightspaceViewModel {
 
         await loadEnrollments()
 
+        guard !enrollments.isEmpty || isSignedIn else { return }
+
         do {
             userProfile = try await service.fetchWhoAmI()
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
+            return
         } catch {}
 
+        let courses = activeCourses
+        guard !courses.isEmpty else { return }
+
+        let totalTasks = courses.count * 5
+        var completedTasks = 0
+
         await withTaskGroup(of: Void.self) { group in
-            for enrollment in activeCourses {
+            for enrollment in courses {
                 let orgId = enrollment.orgUnit.id
-                group.addTask { await self.loadGrades(for: orgId) }
-                group.addTask { await self.loadDropboxFolders(for: orgId) }
-                group.addTask { await self.loadNews(for: orgId) }
-                group.addTask { await self.loadContentModules(for: orgId) }
-                group.addTask { await self.loadDiscussionForums(for: orgId) }
-                group.addTask { await self.loadCalendarEvents(for: orgId) }
+
+                group.addTask {
+                    await self.loadGrades(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
+                group.addTask {
+                    await self.loadDropboxFolders(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
+                group.addTask {
+                    await self.loadNews(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
+                group.addTask {
+                    await self.loadContentModules(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
+                group.addTask {
+                    await self.loadCalendarEvents(for: orgId)
+                    completedTasks += 1
+                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                }
             }
         }
+
+        syncProgress = 1.0
 
         TeacherPostNotificationService.shared.checkForNewBSNews(newsItems: newsItems, enrollments: activeCourses)
     }
@@ -250,23 +303,31 @@ class BrightspaceViewModel {
 
         do {
             enrollments = try await service.fetchMyEnrollments()
-        } catch {
-            if case BrightspaceError.notSignedIn = error {
-                isSignedIn = false
-            } else if case BrightspaceError.sessionExpired = error {
-                isSignedIn = false
-                signInError = "Your session expired. Please sign in again."
+        } catch let error as BrightspaceError {
+            if error.isSessionError {
+                handleSessionExpiry()
             }
             errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = error.localizedDescription
         }
+    }
+
+    private func handleSessionExpiry() {
+        isSignedIn = false
+        sessionExpired = true
+        signInError = "Your session has expired. Please sign in again."
     }
 
     func loadGrades(for orgUnitId: Int) async {
         do {
             let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
             gradeValues[orgUnitId] = grades
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
-            gradeValues[orgUnitId] = []
+            gradeValues[orgUnitId] = gradeValues[orgUnitId] ?? []
+            failedCourseLoads += 1
         }
     }
 
@@ -274,8 +335,11 @@ class BrightspaceViewModel {
         do {
             let folders = try await service.fetchDropboxFolders(orgUnitId: orgUnitId)
             dropboxFolders[orgUnitId] = folders
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
-            dropboxFolders[orgUnitId] = []
+            dropboxFolders[orgUnitId] = dropboxFolders[orgUnitId] ?? []
+            failedCourseLoads += 1
         }
     }
 
@@ -283,8 +347,11 @@ class BrightspaceViewModel {
         do {
             let items = try await service.fetchNews(orgUnitId: orgUnitId)
             newsItems[orgUnitId] = items
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
-            newsItems[orgUnitId] = []
+            newsItems[orgUnitId] = newsItems[orgUnitId] ?? []
+            failedCourseLoads += 1
         }
     }
 
@@ -413,7 +480,7 @@ class BrightspaceViewModel {
             let modules = try await service.fetchContentModules(orgUnitId: orgUnitId)
             contentModules[orgUnitId] = modules
         } catch {
-            contentModules[orgUnitId] = []
+            contentModules[orgUnitId] = contentModules[orgUnitId] ?? []
         }
     }
 
@@ -422,7 +489,7 @@ class BrightspaceViewModel {
             let forums = try await service.fetchDiscussionForums(orgUnitId: orgUnitId)
             discussionForums[orgUnitId] = forums
         } catch {
-            discussionForums[orgUnitId] = []
+            discussionForums[orgUnitId] = discussionForums[orgUnitId] ?? []
         }
     }
 
@@ -431,7 +498,7 @@ class BrightspaceViewModel {
             let events = try await service.fetchCalendarEvents(orgUnitId: orgUnitId)
             calendarEvents[orgUnitId] = events
         } catch {
-            calendarEvents[orgUnitId] = []
+            calendarEvents[orgUnitId] = calendarEvents[orgUnitId] ?? []
         }
     }
 

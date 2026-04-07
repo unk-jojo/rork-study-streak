@@ -524,10 +524,11 @@ nonisolated enum BrightspaceError: Error, LocalizedError, Sendable {
     case tokenExchangeFailed
     case tokenRefreshFailed
     case sessionExpired
-    case apiFailed
+    case apiFailed(String)
     case missingConfiguration
     case invalidInstitutionURL
     case oauthError(String)
+    case networkError(String)
 
     nonisolated var errorDescription: String? {
         switch self {
@@ -535,10 +536,18 @@ nonisolated enum BrightspaceError: Error, LocalizedError, Sendable {
         case .tokenExchangeFailed: return "Failed to authenticate with Brightspace. Please try again."
         case .tokenRefreshFailed: return "Session expired. Please sign in again."
         case .sessionExpired: return "Your session has expired. Please sign in again."
-        case .apiFailed: return "Failed to fetch data from Brightspace"
+        case .apiFailed(let msg): return msg.isEmpty ? "Failed to fetch data from Brightspace" : msg
         case .missingConfiguration: return "Brightspace is not configured. Enter your institution URL."
         case .invalidInstitutionURL: return "Invalid institution URL. Please check and try again."
         case .oauthError(let msg): return msg
+        case .networkError(let msg): return "Network error: \(msg)"
+        }
+    }
+
+    var isSessionError: Bool {
+        switch self {
+        case .sessionExpired, .notSignedIn: return true
+        default: return false
         }
     }
 }
