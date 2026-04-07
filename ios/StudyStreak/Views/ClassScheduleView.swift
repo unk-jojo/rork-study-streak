@@ -7,6 +7,7 @@ struct ClassScheduleView: View {
     @State private var editingClass: ClassPeriod?
     @State private var editingExam: Exam?
     @State private var selectedSegment: Int = 0
+    @State private var showImportSheet: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,18 @@ struct ClassScheduleView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Schedule")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("Import from Classroom", systemImage: "square.and.arrow.down")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.body)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         if selectedSegment == 0 {
@@ -49,6 +62,9 @@ struct ClassScheduleView: View {
             }
             .sheet(item: $editingExam) { exam in
                 AddExamView(viewModel: viewModel, editingExam: exam)
+            }
+            .sheet(isPresented: $showImportSheet) {
+                ImportToScheduleView(scheduleViewModel: viewModel)
             }
             .onAppear {
                 viewModel.requestNotificationPermission()
