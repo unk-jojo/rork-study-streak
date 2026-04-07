@@ -12,7 +12,6 @@ struct DashboardView: View {
     @State private var milestoneStreak: Int = 0
     @State private var showSessionHistory: Bool = false
     @State private var examCountdownVM = ExamCountdownViewModel()
-    @State private var petViewModel = StudyPetViewModel()
     @State private var showStreakCelebration: Bool = false
     @State private var cardsAppeared: Bool = false
     @Environment(LocalizationManager.self) private var localization
@@ -65,13 +64,6 @@ struct DashboardView: View {
                     }
 
                     streakHeroCard
-
-                    NavigationLink {
-                        StudyPetView(petViewModel: petViewModel, studyViewModel: viewModel)
-                    } label: {
-                        DashboardPetWidget(pet: petViewModel.pet, hasPet: petViewModel.hasPet)
-                    }
-                    .buttonStyle(.plain)
 
                     if let milestone = streakMilestoneMessage {
                         streakMilestoneCard(milestone)

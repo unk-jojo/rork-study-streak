@@ -168,7 +168,7 @@ final class DatabaseService: @unchecked Sendable {
             "timer_presets", "homework_assignments", "class_schedule_exams",
             "class_schedule_periods", "flashcard_decks", "study_friends",
             "study_groups", "accountability_partners", "accountability_reminders",
-            "weekly_study_plan_entries", "study_pet", "study_avatar"
+            "weekly_study_plan_entries", "study_avatar"
         ]
 
         for key in collectionKeys {
@@ -197,7 +197,7 @@ final class DatabaseService: @unchecked Sendable {
             if val != 0 { setDouble(val, forKey: key) }
         }
 
-        let boolKeys = ["spotify_connected", "has_study_pet", "app_lock_enabled"]
+        let boolKeys = ["spotify_connected", "app_lock_enabled"]
         for key in boolKeys {
             let val = UserDefaults.standard.bool(forKey: key)
             if val { setBool(val, forKey: key) }

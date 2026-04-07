@@ -3,7 +3,6 @@ import SwiftUI
 struct MoreView: View {
     @Bindable var viewModel: StudyViewModel
     let authService: AuthenticationService
-    @State private var petViewModel = StudyPetViewModel()
     @Environment(LocalizationManager.self) private var localization
     @State private var appeared: Bool = false
 
@@ -13,7 +12,6 @@ struct MoreView: View {
                 VStack(spacing: 24) {
                     profileHeader
                     quickStatsStrip
-                    petBanner
                     toolsSection
                     socialSection
                     planningSection
@@ -160,87 +158,6 @@ struct MoreView: View {
         .clipShape(.rect(cornerRadius: 16))
     }
 
-    // MARK: - Pet Banner
-
-    private var petBanner: some View {
-        NavigationLink {
-            StudyPetView(petViewModel: petViewModel, studyViewModel: viewModel)
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.orange.opacity(0.2), .pink.opacity(0.15)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 56, height: 56)
-
-                    if petViewModel.hasPet {
-                        Text(petViewModel.pet.species.emoji)
-                            .font(.system(size: 28))
-                    } else {
-                        Image(systemName: "pawprint.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    if petViewModel.hasPet {
-                        HStack(spacing: 6) {
-                            Text(petViewModel.pet.name)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            Text(petViewModel.pet.mood.emoji)
-                                .font(.subheadline)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text("Lvl \(petViewModel.pet.level)")
-                                .font(.caption.bold())
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.orange.opacity(0.12))
-                                .clipShape(Capsule())
-
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(Color(.tertiarySystemFill))
-                                        .frame(height: 6)
-                                    Capsule()
-                                        .fill(Color.orange)
-                                        .frame(width: geo.size.width * petViewModel.pet.levelProgress, height: 6)
-                                }
-                            }
-                            .frame(height: 6)
-                        }
-                    } else {
-                        Text("Study Pet")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Text("Adopt a companion to study with!")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(.rect(cornerRadius: 16))
-        }
-    }
-
     // MARK: - Tools
 
     private var toolsSection: some View {
@@ -339,31 +256,6 @@ struct MoreView: View {
                 }
             }
 
-            NavigationLink {
-                StudyAvatarView(petViewModel: petViewModel)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "face.smiling")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.pink)
-                        .frame(width: 34, height: 34)
-                        .background(Color.pink.opacity(0.12))
-                        .clipShape(.rect(cornerRadius: 8))
-
-                    Text("Customize Avatar")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-
-                    Spacer()
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(12)
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(.rect(cornerRadius: 12))
-            }
         }
     }
 
