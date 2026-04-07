@@ -24,6 +24,7 @@ class StudyCoachViewModel {
     private var audioRecorder: AVAudioRecorder?
     private var recordingTimer: Timer?
     private let storage = AsyncStorageService.shared
+    private var currentStreamTask: Task<Void, Never>?
 
     func configure(with viewModel: StudyViewModel, examVM: ExamCountdownViewModel? = nil, homeworkVM: HomeworkViewModel? = nil) {
         self.studyViewModel = viewModel
@@ -67,63 +68,87 @@ class StudyCoachViewModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isLoading else { return }
 
+        currentStreamTask?.cancel()
+
         let userMessage = CoachMessage(role: .user, content: trimmed, category: selectedCategory)
         messages.append(userMessage)
         inputText = ""
         isLoading = true
         errorMessage = nil
         messageCount += 1
-        streamingText = ""
 
         let category = selectedCategory ?? detectCategory(from: trimmed)
 
         let placeholderId = UUID()
         messages.append(CoachMessage(id: placeholderId, role: .assistant, content: "", category: category, isStreaming: true))
 
-        Task {
+        currentStreamTask = Task {
             do {
                 let context = buildStudyContext()
-                let response = try await service.sendMessage(messages: messages.filter { !$0.isStreaming }, studyContext: context, category: category)
+                let nonStreamingMessages = messages.filter { !$0.isStreaming }
+
+                let finalText = try await service.streamMessage(
+                    messages: nonStreamingMessages,
+                    studyContext: context,
+                    category: category
+                ) { [weak self] streamedText in
+                    guard let self, !Task.isCancelled else { return }
+                    if let idx = self.messages.firstIndex(where: { $0.id == placeholderId }) {
+                        self.messages[idx].content = streamedText
+                    }
+                }
+
+                guard !Task.isCancelled else { return }
 
                 if let idx = messages.firstIndex(where: { $0.id == placeholderId }) {
-                    messages[idx].content = ""
-                    messages[idx].isStreaming = true
-
-                    let words = response.components(separatedBy: " ")
-                    for (i, word) in words.enumerated() {
-                        let separator = i == 0 ? "" : " "
-                        messages[idx].content += separator + word
-                        try? await Task.sleep(for: .milliseconds(25))
-                    }
+                    messages[idx].content = finalText
                     messages[idx].isStreaming = false
 
-                    let followUps = try? await service.generateFollowUps(for: response, category: category, studyContext: context)
-                    if let followUps, !followUps.isEmpty {
-                        messages[idx].suggestedFollowUps = followUps
+                    let followUps = try? await service.generateFollowUps(for: finalText, category: category, studyContext: context)
+                    if let followUps, !followUps.isEmpty, !Task.isCancelled {
+                        if let idx = messages.firstIndex(where: { $0.id == placeholderId }) {
+                            messages[idx].suggestedFollowUps = followUps
+                        }
                     }
                 }
 
                 await saveCurrentConversation()
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
+
                 if let idx = messages.firstIndex(where: { $0.id == placeholderId }) {
                     messages.remove(at: idx)
                 }
-                errorMessage = error.localizedDescription
+
                 let errorContent: String
                 if let coachError = error as? CoachError {
                     switch coachError {
                     case .invalidURL:
                         errorContent = "The AI Coach service isn't configured yet. Please try again later. ⚙️"
-                    case .serverError:
-                        errorContent = "The server is a bit busy right now. Give it a moment and try again! 🔄"
+                        errorMessage = "Service not configured"
+                    case .serverError(let code):
+                        errorContent = "The server returned an error (\(code)). Give it a moment and try again! 🔄"
+                        errorMessage = "Server error (\(code))"
                     case .networkError:
                         errorContent = "Looks like there's a connection issue. Check your internet and try again. 📶"
+                        errorMessage = "Connection failed"
                     case .decodingError:
                         errorContent = "I got a response but couldn't read it properly. Please try again! 🔄"
+                        errorMessage = "Response parsing failed"
                     }
+                } else if (error as NSError).code == NSURLErrorTimedOut {
+                    errorContent = "The request took too long. Try a shorter question or try again in a moment. ⏱️"
+                    errorMessage = "Request timed out"
+                } else if (error as NSError).code == NSURLErrorNotConnectedToInternet {
+                    errorContent = "You're not connected to the internet. Check your connection and try again. 📶"
+                    errorMessage = "No internet connection"
                 } else {
                     errorContent = "Something went wrong. Please try again in a moment. 🔄"
+                    errorMessage = error.localizedDescription
                 }
+
                 messages.append(CoachMessage(
                     role: .assistant,
                     content: errorContent,
@@ -153,10 +178,13 @@ class StudyCoachViewModel {
     }
 
     func clearChat() {
+        currentStreamTask?.cancel()
         messages.removeAll()
         selectedCategory = nil
         messageCount = 0
         currentConversationId = UUID()
+        errorMessage = nil
+        isLoading = false
         addWelcomeMessage()
     }
 
@@ -255,7 +283,7 @@ class StudyCoachViewModel {
         await storage.setCodable("coach_conv_\(currentConversationId.uuidString)", value: saveable)
 
         let title = generateTitle()
-        let preview = messages.last(where: { $0.role == .assistant })?.content.prefix(80).description ?? ""
+        let preview = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty })?.content.prefix(80).description ?? ""
         let conv = SavedConversation(
             id: currentConversationId,
             title: title,
@@ -292,6 +320,9 @@ class StudyCoachViewModel {
     }
 
     func loadConversation(_ conv: SavedConversation) async {
+        currentStreamTask?.cancel()
+        isLoading = false
+
         if let saved: [SavedMessage] = await storage.getCodable("coach_conv_\(conv.id.uuidString)", as: [SavedMessage].self) {
             currentConversationId = conv.id
             messages = saved.map { msg in

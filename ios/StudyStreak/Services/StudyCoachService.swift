@@ -24,12 +24,19 @@ nonisolated struct ChatResponse: Codable, Sendable {
 
 class StudyCoachService {
     private var baseURL: String {
-        Config.EXPO_PUBLIC_TOOLKIT_URL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let url = Config.EXPO_PUBLIC_TOOLKIT_URL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return url
     }
 
     private let maxConversationMessages = 10
     private let maxRetries = 2
     private let maxSystemPromptChars = 3000
+
+    func streamMessage(messages: [CoachMessage], studyContext: String, category: CoachCategory?, onChunk: @MainActor @Sendable @escaping (String) -> Void) async throws -> String {
+        let truncatedContext = String(studyContext.prefix(maxSystemPromptChars))
+        let requestMessages = buildRequestMessages(messages: messages, studyContext: truncatedContext, category: category)
+        return try await performStreamingRequest(messages: requestMessages, timeout: 90, onChunk: onChunk)
+    }
 
     func sendMessage(messages: [CoachMessage], studyContext: String, category: CoachCategory?) async throws -> String {
         let truncatedContext = String(studyContext.prefix(maxSystemPromptChars))
@@ -65,12 +72,103 @@ class StudyCoachService {
                     cleaned.removeSubrange(range)
                 }
                 if cleaned.hasPrefix("- ") { cleaned = String(cleaned.dropFirst(2)) }
+                if cleaned.hasPrefix("• ") { cleaned = String(cleaned.dropFirst(2)) }
                 return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             .filter { !$0.isEmpty && $0.count < 60 }
 
         return Array(lines.prefix(3))
     }
+
+    // MARK: - Streaming Request
+
+    private func performStreamingRequest(messages: [ChatRequestMessage], timeout: TimeInterval, onChunk: @MainActor @Sendable @escaping (String) -> Void) async throws -> String {
+        let urlString = "\(baseURL)/agent/chat"
+        guard !baseURL.isEmpty, let url = URL(string: urlString) else {
+            throw CoachError.invalidURL
+        }
+
+        let body: [String: Any] = [
+            "messages": messages.map { ["role": $0.role, "content": $0.content] }
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = timeout
+
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw CoachError.networkError
+        }
+
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw CoachError.serverError(httpResponse.statusCode)
+        }
+
+        let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") ?? ""
+        let isStreamResponse = contentType.contains("text/") || contentType.contains("stream")
+
+        var fullText = ""
+        var rawData = Data()
+
+        if isStreamResponse {
+            for try await line in bytes.lines {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+
+                if trimmed.hasPrefix("0:") {
+                    let chunk = parseStreamChunk(trimmed)
+                    if !chunk.isEmpty {
+                        fullText += chunk
+                        await onChunk(fullText)
+                    }
+                }
+            }
+        } else {
+            for try await byte in bytes {
+                rawData.append(byte)
+            }
+
+            if let text = parseResponseText(from: rawData) {
+                fullText = text
+                await onChunk(fullText)
+            }
+        }
+
+        if fullText.isEmpty {
+            if !rawData.isEmpty, let text = parseResponseText(from: rawData) {
+                return text
+            }
+            let allData = fullText.data(using: .utf8) ?? rawData
+            if allData.isEmpty {
+                throw CoachError.decodingError
+            }
+            if let text = parseResponseText(from: allData) {
+                return text
+            }
+            throw CoachError.decodingError
+        }
+
+        return fullText
+    }
+
+    private func parseStreamChunk(_ line: String) -> String {
+        var chunk = String(line.dropFirst(2))
+        if chunk.hasPrefix("\"") && chunk.hasSuffix("\"") {
+            chunk = String(chunk.dropFirst().dropLast())
+            chunk = chunk
+                .replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\t", with: "\t")
+                .replacingOccurrences(of: "\\\"", with: "\"")
+                .replacingOccurrences(of: "\\\\", with: "\\")
+        }
+        return chunk
+    }
+
+    // MARK: - Non-Streaming Request (for follow-ups)
 
     private func performChatRequestWithRetry(messages: [ChatRequestMessage], timeout: TimeInterval) async throws -> String {
         var lastError: Error = CoachError.networkError
@@ -187,23 +285,17 @@ class StudyCoachService {
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("0:") {
-                var chunk = String(trimmed.dropFirst(2))
-                if chunk.hasPrefix("\"") && chunk.hasSuffix("\"") {
-                    chunk = String(chunk.dropFirst().dropLast())
-                    chunk = chunk
-                        .replacingOccurrences(of: "\\n", with: "\n")
-                        .replacingOccurrences(of: "\\t", with: "\t")
-                        .replacingOccurrences(of: "\\\"", with: "\"")
-                        .replacingOccurrences(of: "\\\\", with: "\\")
-                }
-                result += chunk
+                result += parseStreamChunk(trimmed)
             }
         }
         return result
     }
 
+    // MARK: - Speech-to-Text
+
     func transcribeSpeech(audioData: Data, fileExtension: String) async throws -> String {
-        let urlString = "https://toolkit.rork.com/stt/transcribe/"
+        let sttBase = Config.EXPO_PUBLIC_TOOLKIT_URL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let urlString = sttBase.isEmpty ? "https://toolkit.rork.com/stt/transcribe/" : "\(sttBase)/stt/transcribe/"
         guard let url = URL(string: urlString) else {
             throw CoachError.invalidURL
         }
@@ -224,7 +316,7 @@ class StudyCoachService {
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
             throw CoachError.networkError
         }
 
@@ -235,6 +327,8 @@ class StudyCoachService {
 
         throw CoachError.decodingError
     }
+
+    // MARK: - Build Messages
 
     private func buildRequestMessages(messages: [CoachMessage], studyContext: String, category: CoachCategory?) -> [ChatRequestMessage] {
         var requestMessages: [ChatRequestMessage] = []
