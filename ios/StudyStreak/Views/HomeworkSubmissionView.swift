@@ -26,14 +26,10 @@ struct HomeworkSubmissionView: View {
         submission?.state == "RETURNED"
     }
 
-    private var canSubmit: Bool {
-        !linkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTurnedIn
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 20) {
                     assignmentHeader
                     submissionStatusCard
                     if !isTurnedIn {
@@ -87,7 +83,7 @@ struct HomeworkSubmissionView: View {
                 }
             }
             .onAppear {
-                withAnimation(.easeOut(duration: 0.35).delay(0.05)) {
+                withAnimation(.easeOut(duration: 0.4).delay(0.05)) {
                     appeared = true
                 }
             }
@@ -95,40 +91,45 @@ struct HomeworkSubmissionView: View {
     }
 
     private var assignmentHeader: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.blue.gradient)
+                    .frame(width: 52, height: 52)
                 Image(systemName: "doc.text.fill")
                     .font(.title2)
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Color.blue.gradient)
-                    .clipShape(.rect(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(courseWorkTitle)
-                        .font(.headline)
-                        .lineLimit(2)
-                    Text(courseName)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
             }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(courseWorkTitle)
+                    .font(.headline)
+                    .lineLimit(2)
+                Text(courseName)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
 
     private var submissionStatusCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: statusIcon)
-                .font(.title3)
-                .foregroundStyle(statusColor)
-                .symbolEffect(.pulse, isActive: isTurnedIn)
+            ZStack {
+                Circle()
+                    .fill(statusColor.opacity(0.12))
+                    .frame(width: 40, height: 40)
+                Image(systemName: statusIcon)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(statusColor)
+                    .symbolEffect(.pulse, isActive: isTurnedIn)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(statusLabel)
@@ -151,17 +152,17 @@ struct HomeworkSubmissionView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 .background(Color.green.opacity(0.1))
-                .clipShape(.rect(cornerRadius: 10))
+                .clipShape(.rect(cornerRadius: 12))
             }
         }
         .padding(14)
-        .background(statusColor.opacity(0.08))
-        .clipShape(.rect(cornerRadius: 14))
+        .background(statusColor.opacity(0.06))
+        .clipShape(.rect(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(statusColor.opacity(0.2), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(statusColor.opacity(0.15), lineWidth: 1)
         )
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
@@ -190,20 +191,23 @@ struct HomeworkSubmissionView: View {
     }
 
     private var attachLinkSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "link.badge.plus")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.blue)
                 Text("Add Link")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.3)
             }
 
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: "globe")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                     TextField("Paste URL (Google Docs, Drive, website...)", text: $linkURL)
                         .font(.subheadline)
                         .textContentType(.URL)
@@ -218,7 +222,7 @@ struct HomeworkSubmissionView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "tag")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                     TextField("Title (optional)", text: $linkTitle)
                         .font(.subheadline)
                 }
@@ -239,28 +243,36 @@ struct HomeworkSubmissionView: View {
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
 
     private var attachFileSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.badge.plus")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.purple)
                 Text("Attach File")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.3)
             }
 
             Button {
                 showDocumentPicker = true
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "folder.fill")
-                        .font(.title3)
-                        .foregroundStyle(.purple)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.purple.opacity(0.1))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "folder.fill")
+                            .font(.body)
+                            .foregroundStyle(.purple)
+                    }
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Choose from Files")
@@ -277,18 +289,23 @@ struct HomeworkSubmissionView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
-                .padding(14)
+                .padding(12)
                 .background(Color(.tertiarySystemGroupedBackground))
-                .clipShape(.rect(cornerRadius: 12))
+                .clipShape(.rect(cornerRadius: 14))
             }
 
             if !selectedFileURLs.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(selectedFileURLs, id: \.absoluteString) { url in
                         HStack(spacing: 10) {
-                            Image(systemName: fileIcon(for: url))
-                                .font(.subheadline)
-                                .foregroundStyle(.blue)
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(Color.blue.opacity(0.08))
+                                    .frame(width: 32, height: 32)
+                                Image(systemName: fileIcon(for: url))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.blue)
+                            }
 
                             Text(url.lastPathComponent)
                                 .font(.caption.weight(.medium))
@@ -297,7 +314,9 @@ struct HomeworkSubmissionView: View {
                             Spacer()
 
                             Button {
-                                selectedFileURLs.removeAll { $0 == url }
+                                withAnimation(.spring(duration: 0.25)) {
+                                    selectedFileURLs.removeAll { $0 == url }
+                                }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.subheadline)
@@ -306,7 +325,7 @@ struct HomeworkSubmissionView: View {
                         }
                         .padding(10)
                         .background(Color(.tertiarySystemGroupedBackground))
-                        .clipShape(.rect(cornerRadius: 10))
+                        .clipShape(.rect(cornerRadius: 12))
                     }
                 }
 
@@ -317,12 +336,12 @@ struct HomeworkSubmissionView: View {
                         .font(.caption)
                 }
                 .foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
@@ -338,17 +357,26 @@ struct HomeworkSubmissionView: View {
             Spacer()
         }
         .padding(14)
-        .background(Color.red.opacity(0.08))
-        .clipShape(.rect(cornerRadius: 12))
+        .background(Color.red.opacity(0.06))
+        .clipShape(.rect(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.red.opacity(0.15), lineWidth: 1)
+        )
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var successBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.title3)
-                .foregroundStyle(.green)
-                .symbolEffect(.bounce, value: viewModel.submissionSuccess)
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color.green.opacity(0.12))
+                    .frame(width: 36, height: 36)
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.body)
+                    .foregroundStyle(.green)
+                    .symbolEffect(.bounce, value: viewModel.submissionSuccess)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Submitted Successfully!")
@@ -362,11 +390,11 @@ struct HomeworkSubmissionView: View {
             Spacer()
         }
         .padding(14)
-        .background(Color.green.opacity(0.08))
-        .clipShape(.rect(cornerRadius: 12))
+        .background(Color.green.opacity(0.06))
+        .clipShape(.rect(cornerRadius: 14))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.green.opacity(0.2), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.green.opacity(0.15), lineWidth: 1)
         )
         .transition(.scale.combined(with: .opacity))
         .sensoryFeedback(.success, trigger: viewModel.submissionSuccess)
@@ -424,11 +452,7 @@ struct HomeworkSubmissionView: View {
                 }
 
                 Button {
-                    if !linkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isValidURL(linkURL) {
-                        showTurnInConfirm = true
-                    } else {
-                        showTurnInConfirm = true
-                    }
+                    showTurnInConfirm = true
                 } label: {
                     Group {
                         if viewModel.isSubmitting {

@@ -22,9 +22,9 @@ struct AssignmentDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 20) {
+                    headerSection
                     statusBanner
-                    headerCard
 
                     if !currentAssignment.isCompleted {
                         focusTimerCard
@@ -48,7 +48,6 @@ struct AssignmentDetailView: View {
                 .padding(.bottom, 32)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Assignment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -82,21 +81,94 @@ struct AssignmentDetailView: View {
                 }
             }
             .onAppear {
-                withAnimation(.easeOut(duration: 0.35).delay(0.05)) {
+                withAnimation(.easeOut(duration: 0.4).delay(0.05)) {
                     appeared = true
                 }
             }
         }
     }
 
+    private var headerSection: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.fromName(currentAssignment.type.colorName).gradient)
+                        .frame(width: 52, height: 52)
+                    Image(systemName: currentAssignment.type.iconName)
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(currentAssignment.type.rawValue)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.fromName(currentAssignment.type.colorName))
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+
+                    Text(currentAssignment.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(currentAssignment.isCompleted ? .secondary : .primary)
+                        .strikethrough(currentAssignment.isCompleted)
+                }
+
+                Spacer()
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder.fill")
+                        .font(.caption)
+                    Text(currentAssignment.className)
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(.secondary)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: currentAssignment.priority.iconName)
+                        .font(.caption.weight(.bold))
+                    Text(currentAssignment.priority.rawValue)
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(Color.fromName(currentAssignment.priority.colorName))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.fromName(currentAssignment.priority.colorName).opacity(0.12))
+                .clipShape(Capsule())
+
+                if currentAssignment.isFromGoogleClassroom {
+                    Image(systemName: "building.columns.fill")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                        .padding(6)
+                        .background(Color.blue.opacity(0.1))
+                        .clipShape(Circle())
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 18))
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 10)
+    }
+
     @ViewBuilder
     private var statusBanner: some View {
         if currentAssignment.isCompleted {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.title3)
-                    .foregroundStyle(.green)
-                    .symbolEffect(.bounce, value: completionTrigger)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.green.opacity(0.15))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.body)
+                        .foregroundStyle(.green)
+                        .symbolEffect(.bounce, value: completionTrigger)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Completed")
                         .font(.subheadline.weight(.bold))
@@ -110,16 +182,25 @@ struct AssignmentDetailView: View {
                 Spacer()
             }
             .padding(14)
-            .background(Color.green.opacity(0.08))
-            .clipShape(.rect(cornerRadius: 14))
+            .background(Color.green.opacity(0.06))
+            .clipShape(.rect(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.green.opacity(0.15), lineWidth: 1)
+            )
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 8)
         } else if currentAssignment.isOverdue {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.red)
-                    .symbolEffect(.pulse, isActive: true)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.red.opacity(0.15))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.body)
+                        .foregroundStyle(.red)
+                        .symbolEffect(.pulse, isActive: true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Overdue by \(abs(currentAssignment.daysUntilDue)) day\(abs(currentAssignment.daysUntilDue) == 1 ? "" : "s")")
                         .font(.subheadline.weight(.bold))
@@ -131,15 +212,24 @@ struct AssignmentDetailView: View {
                 Spacer()
             }
             .padding(14)
-            .background(Color.red.opacity(0.08))
-            .clipShape(.rect(cornerRadius: 14))
+            .background(Color.red.opacity(0.06))
+            .clipShape(.rect(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.red.opacity(0.15), lineWidth: 1)
+            )
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 8)
         } else if currentAssignment.isDueToday {
-            HStack(spacing: 10) {
-                Image(systemName: "clock.badge.exclamationmark.fill")
-                    .font(.title3)
-                    .foregroundStyle(.orange)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.15))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "clock.badge.exclamationmark.fill")
+                        .font(.body)
+                        .foregroundStyle(.orange)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Due Today")
                         .font(.subheadline.weight(.bold))
@@ -153,75 +243,21 @@ struct AssignmentDetailView: View {
                 Spacer()
             }
             .padding(14)
-            .background(Color.orange.opacity(0.08))
-            .clipShape(.rect(cornerRadius: 14))
+            .background(Color.orange.opacity(0.06))
+            .clipShape(.rect(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.orange.opacity(0.15), lineWidth: 1)
+            )
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 8)
         }
     }
 
-    private var headerCard: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: currentAssignment.type.iconName)
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Color.fromName(currentAssignment.type.colorName).gradient)
-                    .clipShape(.rect(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(currentAssignment.type.rawValue)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.fromName(currentAssignment.type.colorName))
-                        .textCase(.uppercase)
-
-                    Text(currentAssignment.title)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(currentAssignment.isCompleted ? .secondary : .primary)
-                        .strikethrough(currentAssignment.isCompleted)
-                }
-
-                Spacer()
-            }
-
-            HStack(spacing: 16) {
-                Label(currentAssignment.className, systemImage: "folder.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                HStack(spacing: 4) {
-                    Image(systemName: currentAssignment.priority.iconName)
-                        .font(.caption.weight(.bold))
-                    Text(currentAssignment.priority.rawValue)
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(Color.fromName(currentAssignment.priority.colorName))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.fromName(currentAssignment.priority.colorName).opacity(0.12))
-                .clipShape(Capsule())
-
-                if currentAssignment.isFromGoogleClassroom {
-                    Image(systemName: "building.columns.fill")
-                        .font(.caption)
-                        .foregroundStyle(.blue)
-                }
-            }
-        }
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 8)
-    }
-
     private var focusTimerCard: some View {
         VStack(spacing: 14) {
             if isTimerActive {
-                VStack(spacing: 12) {
+                VStack(spacing: 14) {
                     HStack(spacing: 8) {
                         Image(systemName: "timer")
                             .font(.subheadline.weight(.semibold))
@@ -236,7 +272,7 @@ struct AssignmentDetailView: View {
                     }
 
                     Text(viewModel.formattedTimerTime)
-                        .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
                         .contentTransition(.numericText())
 
@@ -244,7 +280,7 @@ struct AssignmentDetailView: View {
                         let estimatedSeconds = currentAssignment.estimatedMinutes * 60
                         let progress = min(Double(viewModel.timerElapsedSeconds) / Double(estimatedSeconds), 1.0)
 
-                        VStack(spacing: 6) {
+                        VStack(spacing: 8) {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule()
@@ -319,9 +355,9 @@ struct AssignmentDetailView: View {
             Color.blue.opacity(0.04) :
             Color(.secondarySystemGroupedBackground)
         )
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 18)
                 .strokeBorder(isTimerActive ? Color.blue.opacity(0.2) : .clear, lineWidth: 1)
         )
         .opacity(appeared ? 1 : 0)
@@ -342,14 +378,14 @@ struct AssignmentDetailView: View {
             }
             .frame(width: 56, height: 56)
             .background(dueDateCardColor.gradient)
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: 14))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(formattedFullDate)
                     .font(.subheadline.weight(.semibold))
 
                 Text(dueDateLabel)
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(dueDateLabelColor)
             }
 
@@ -361,7 +397,7 @@ struct AssignmentDetailView: View {
                         .font(.caption)
                         .foregroundStyle(.blue)
                     Text(formatMinutes(currentAssignment.estimatedMinutes))
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(.primary)
                     Text("estimated")
                         .font(.system(size: 9))
@@ -370,47 +406,66 @@ struct AssignmentDetailView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color.blue.opacity(0.08))
-                .clipShape(.rect(cornerRadius: 10))
+                .clipShape(.rect(cornerRadius: 12))
             }
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
 
     private var descriptionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Notes", systemImage: "note.text")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Image(systemName: "note.text")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Text("Notes")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.3)
+            }
 
             Text(currentAssignment.description)
                 .font(.body)
                 .foregroundStyle(.primary)
+                .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
 
     private var subtasksCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Subtasks", systemImage: "checklist")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "checklist")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Text("Subtasks")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .tracking(0.3)
+                }
 
                 Spacer()
 
                 let completed = currentAssignment.subtasks.filter(\.isCompleted).count
                 Text("\(completed)/\(currentAssignment.subtasks.count)")
-                    .font(.caption.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.1))
+                    .clipShape(Capsule())
             }
 
             VStack(spacing: 0) {
@@ -421,10 +476,15 @@ struct AssignmentDetailView: View {
                         }
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: subtask.isCompleted ? "checkmark.circle.fill" : "circle")
-                                .font(.body)
-                                .foregroundStyle(subtask.isCompleted ? .green : Color(.tertiaryLabel))
-                                .symbolEffect(.bounce, value: subtask.isCompleted)
+                            ZStack {
+                                Circle()
+                                    .fill(subtask.isCompleted ? Color.green.opacity(0.12) : Color(.quaternarySystemFill))
+                                    .frame(width: 28, height: 28)
+                                Image(systemName: subtask.isCompleted ? "checkmark.circle.fill" : "circle")
+                                    .font(.body)
+                                    .foregroundStyle(subtask.isCompleted ? .green : Color(.tertiaryLabel))
+                                    .symbolEffect(.bounce, value: subtask.isCompleted)
+                            }
 
                             Text(subtask.title)
                                 .font(.subheadline)
@@ -440,7 +500,7 @@ struct AssignmentDetailView: View {
 
                     if subtask.id != currentAssignment.subtasks.last?.id {
                         Divider()
-                            .padding(.leading, 36)
+                            .padding(.leading, 40)
                     }
                 }
             }
@@ -460,29 +520,29 @@ struct AssignmentDetailView: View {
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
     }
 
     private var detailsGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            DetailTile(icon: "calendar.badge.plus", label: "Created", value: formatShortDate(currentAssignment.createdAt), color: .secondary)
+            AssignmentDetailTile(icon: "calendar.badge.plus", label: "Created", value: formatShortDate(currentAssignment.createdAt), color: .secondary)
 
             if let completedAt = currentAssignment.completedAt {
-                DetailTile(icon: "checkmark.circle", label: "Completed", value: formatShortDate(completedAt), color: .green)
+                AssignmentDetailTile(icon: "checkmark.circle", label: "Completed", value: formatShortDate(completedAt), color: .green)
             }
 
-            DetailTile(icon: currentAssignment.type.iconName, label: "Type", value: currentAssignment.type.rawValue, color: Color.fromName(currentAssignment.type.colorName))
+            AssignmentDetailTile(icon: currentAssignment.type.iconName, label: "Type", value: currentAssignment.type.rawValue, color: Color.fromName(currentAssignment.type.colorName))
 
-            DetailTile(icon: currentAssignment.priority.iconName, label: "Priority", value: currentAssignment.priority.rawValue, color: Color.fromName(currentAssignment.priority.colorName))
+            AssignmentDetailTile(icon: currentAssignment.priority.iconName, label: "Priority", value: currentAssignment.priority.rawValue, color: Color.fromName(currentAssignment.priority.colorName))
 
             if currentAssignment.reminderEnabled {
-                DetailTile(icon: "bell.fill", label: "Reminder", value: "On", color: .orange)
+                AssignmentDetailTile(icon: "bell.fill", label: "Reminder", value: "On", color: .orange)
             }
 
             if currentAssignment.isFromGoogleClassroom {
-                DetailTile(icon: "building.columns.fill", label: "Source", value: "Classroom", color: .blue)
+                AssignmentDetailTile(icon: "building.columns.fill", label: "Source", value: "Classroom", color: .blue)
             }
         }
         .opacity(appeared ? 1 : 0)
@@ -490,11 +550,16 @@ struct AssignmentDetailView: View {
     }
 
     private var submitToClassroomCard: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "paperplane.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.green)
+                ZStack {
+                    Circle()
+                        .fill(Color.green.opacity(0.12))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "paperplane.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.green)
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Submit to Google Classroom")
@@ -537,10 +602,10 @@ struct AssignmentDetailView: View {
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(Color.green.opacity(0.2), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(Color.green.opacity(0.15), lineWidth: 1)
         )
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 8)
@@ -643,7 +708,7 @@ struct AssignmentDetailView: View {
     }
 }
 
-private struct DetailTile: View {
+private struct AssignmentDetailTile: View {
     let icon: String
     let label: String
     let value: String

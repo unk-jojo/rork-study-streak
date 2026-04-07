@@ -13,7 +13,7 @@ struct HomeworkPlannerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 20) {
                     if let suggestion = viewModel.smartSuggestion {
                         smartInsightBanner(suggestion)
                     }
@@ -112,7 +112,7 @@ struct HomeworkPlannerView: View {
             }
             .onAppear {
                 viewModel.requestNotificationPermission()
-                withAnimation(.easeOut(duration: 0.4).delay(0.1)) {
+                withAnimation(.easeOut(duration: 0.5).delay(0.1)) {
                     appeared = true
                 }
             }
@@ -121,10 +121,15 @@ struct HomeworkPlannerView: View {
 
     private func smartInsightBanner(_ text: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "lightbulb.fill")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.yellow)
-                .symbolEffect(.pulse, isActive: true)
+            ZStack {
+                Circle()
+                    .fill(Color.yellow.opacity(0.15))
+                    .frame(width: 36, height: 36)
+                Image(systemName: "lightbulb.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.yellow)
+                    .symbolEffect(.pulse, isActive: true)
+            }
 
             Text(text)
                 .font(.subheadline.weight(.medium))
@@ -134,26 +139,28 @@ struct HomeworkPlannerView: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color.yellow.opacity(0.08))
+            RoundedRectangle(cornerRadius: 16)
+                .fill(.ultraThinMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(Color.yellow.opacity(0.2), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Color.yellow.opacity(0.25), lineWidth: 1)
                 )
         )
         .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 10)
+        .offset(y: appeared ? 0 : 12)
     }
 
     private var weeklyOverviewStrip: some View {
         let dates = viewModel.weekDates()
         let calendar = Calendar.current
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("This Week")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.5)
 
                 Spacer()
 
@@ -164,7 +171,7 @@ struct HomeworkPlannerView: View {
                         }
                     } label: {
                         Text("Show All")
-                            .font(.caption.weight(.medium))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
                     }
                 }
@@ -172,64 +179,66 @@ struct HomeworkPlannerView: View {
 
             HStack(spacing: 6) {
                 ForEach(dates, id: \.timeIntervalSince1970) { date in
-                    let count = viewModel.assignmentsForDate(date).count
-                    let isToday = calendar.isDateInToday(date)
-                    let isSelected = selectedWeekDate.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-                    let workload = workloadLevel(for: date)
-
-                    Button {
-                        withAnimation(.spring(duration: 0.25)) {
-                            if isSelected {
-                                selectedWeekDate = nil
-                            } else {
-                                selectedWeekDate = date
-                            }
-                        }
-                    } label: {
-                        VStack(spacing: 6) {
-                            Text(dayOfWeek(date))
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : isToday ? .orange : .secondary)
-                                .textCase(.uppercase)
-
-                            Text(dayNumber(date))
-                                .font(.system(size: 16, weight: isToday ? .bold : .semibold, design: .rounded))
-                                .foregroundStyle(isSelected ? .white : .primary)
-
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(isSelected ? Color.white.opacity(0.6) : workloadColor(workload))
-                                .frame(height: 3)
-                                .padding(.horizontal, 6)
-                                .opacity(count > 0 ? 1 : 0.2)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            Group {
-                                if isSelected {
-                                    Color.orange
-                                } else if isToday {
-                                    Color.orange.opacity(0.08)
-                                } else {
-                                    Color(.secondarySystemGroupedBackground)
-                                }
-                            }
-                        )
-                        .clipShape(.rect(cornerRadius: 12))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(isToday && !isSelected ? Color.orange.opacity(0.3) : .clear, lineWidth: 1.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
+                    weekDayCell(date: date, calendar: calendar)
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .clipShape(.rect(cornerRadius: 18))
         .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 10)
+        .offset(y: appeared ? 0 : 12)
+    }
+
+    private func weekDayCell(date: Date, calendar: Calendar) -> some View {
+        let count = viewModel.assignmentsForDate(date).count
+        let isToday = calendar.isDateInToday(date)
+        let isSelected = selectedWeekDate.map { calendar.isDate($0, inSameDayAs: date) } ?? false
+        let workload = workloadLevel(for: date)
+        let dotColor: Color = isSelected ? Color.white.opacity(0.7) : workloadColor(workload)
+        let bgColor: Color = isSelected ? .orange : isToday ? Color.orange.opacity(0.08) : Color(.tertiarySystemGroupedBackground)
+        let borderColor: Color = isToday && !isSelected ? Color.orange.opacity(0.3) : .clear
+
+        return Button {
+            withAnimation(.spring(duration: 0.3, bounce: 0.2)) {
+                if isSelected {
+                    selectedWeekDate = nil
+                } else {
+                    selectedWeekDate = date
+                }
+            }
+        } label: {
+            VStack(spacing: 6) {
+                Text(dayOfWeek(date))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(isSelected ? Color.white : isToday ? Color.orange : Color(.tertiaryLabel))
+                    .textCase(.uppercase)
+
+                Text(dayNumber(date))
+                    .font(.system(size: 17, weight: isToday ? .heavy : .bold, design: .rounded))
+                    .foregroundStyle(isSelected ? .white : .primary)
+
+                HStack(spacing: 2) {
+                    ForEach(0..<min(count, 3), id: \.self) { _ in
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 4, height: 4)
+                    }
+                }
+                .frame(height: 4)
+                .opacity(count > 0 ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(bgColor)
+            .clipShape(.rect(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(borderColor, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isSelected)
     }
 
     private func workloadLevel(for date: Date) -> Int {
@@ -263,7 +272,7 @@ struct HomeworkPlannerView: View {
 
     private var statsRow: some View {
         HStack(spacing: 10) {
-            StatPill(
+            HomeworkStatPill(
                 icon: "checkmark.circle.fill",
                 value: "\(viewModel.completedCount)/\(viewModel.totalCount)",
                 label: "Done",
@@ -272,7 +281,7 @@ struct HomeworkPlannerView: View {
             )
 
             if viewModel.currentStreak > 0 {
-                StatPill(
+                HomeworkStatPill(
                     icon: "flame.fill",
                     value: "\(viewModel.currentStreak)",
                     label: "Streak",
@@ -284,7 +293,7 @@ struct HomeworkPlannerView: View {
             if viewModel.totalEstimatedMinutes > 0 {
                 let hours = viewModel.totalEstimatedMinutes / 60
                 let mins = viewModel.totalEstimatedMinutes % 60
-                StatPill(
+                HomeworkStatPill(
                     icon: "clock.fill",
                     value: hours > 0 ? "\(hours)h \(mins)m" : "\(mins)m",
                     label: "Remaining",
@@ -294,7 +303,7 @@ struct HomeworkPlannerView: View {
             }
 
             if viewModel.completedThisWeek > 0 {
-                StatPill(
+                HomeworkStatPill(
                     icon: "star.fill",
                     value: "\(viewModel.completedThisWeek)",
                     label: "This Week",
@@ -304,7 +313,7 @@ struct HomeworkPlannerView: View {
             }
         }
         .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 8)
+        .offset(y: appeared ? 0 : 10)
     }
 
     private var urgentBanner: some View {
@@ -314,36 +323,41 @@ struct HomeworkPlannerView: View {
                 selectedWeekDate = nil
             }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.white)
-                    .symbolEffect(.pulse, isActive: true)
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.2))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .symbolEffect(.pulse, isActive: true)
+                }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("\(viewModel.overdueCount) Overdue")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                     Text("Tap to view overdue assignments")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.white.opacity(0.75))
                 }
 
                 Spacer()
 
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.7))
+                Image(systemName: "chevron.right.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.6))
             }
             .padding(14)
             .background(
                 LinearGradient(
-                    colors: [.red, .red.opacity(0.85)],
-                    startPoint: .leading,
-                    endPoint: .trailing
+                    colors: [Color.red, Color.red.opacity(0.8)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
             )
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 16))
         }
         .sensoryFeedback(.warning, trigger: viewModel.overdueCount)
     }
@@ -351,20 +365,25 @@ struct HomeworkPlannerView: View {
     private var activeTimerBanner: some View {
         let assignmentName = viewModel.assignments.first(where: { $0.id == viewModel.activeTimerAssignmentId })?.title ?? "Assignment"
 
-        return HStack(spacing: 12) {
-            Image(systemName: "timer")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .symbolEffect(.pulse, isActive: true)
+        return HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.2))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "timer")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .symbolEffect(.pulse, isActive: true)
+            }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Working on: \(assignmentName)")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(assignmentName)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
 
                 Text(viewModel.formattedTimerTime)
-                    .font(.title3.weight(.bold).monospacedDigit())
+                    .font(.title2.weight(.bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
             }
@@ -385,11 +404,11 @@ struct HomeworkPlannerView: View {
         .background(
             LinearGradient(
                 colors: [.blue, .indigo],
-                startPoint: .leading,
-                endPoint: .trailing
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
         )
-        .clipShape(.rect(cornerRadius: 14))
+        .clipShape(.rect(cornerRadius: 16))
         .transition(.asymmetric(
             insertion: .move(edge: .top).combined(with: .opacity),
             removal: .opacity.combined(with: .scale(scale: 0.95))
@@ -401,6 +420,7 @@ struct HomeworkPlannerView: View {
             HStack(spacing: 8) {
                 ForEach(HomeworkViewModel.AssignmentFilter.allCases, id: \.rawValue) { filter in
                     let count = countForFilter(filter)
+                    let isActive = viewModel.selectedFilter == filter
                     Button {
                         withAnimation(.spring(duration: 0.25)) {
                             viewModel.selectedFilter = filter
@@ -417,19 +437,17 @@ struct HomeworkPlannerView: View {
                                     .font(.caption2.weight(.bold))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(
-                                        viewModel.selectedFilter == filter ?
-                                        Color.white.opacity(0.25) : Color(.tertiarySystemFill)
-                                    )
+                                    .background(isActive ? Color.white.opacity(0.25) : Color(.tertiarySystemFill))
                                     .clipShape(Capsule())
                             }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(viewModel.selectedFilter == filter ? Color.orange : Color(.tertiarySystemFill))
-                        .foregroundStyle(viewModel.selectedFilter == filter ? .white : .primary)
+                        .padding(.vertical, 9)
+                        .background(isActive ? Color.orange : Color(.tertiarySystemFill))
+                        .foregroundStyle(isActive ? .white : .primary)
                         .clipShape(Capsule())
                     }
+                    .sensoryFeedback(.selection, trigger: isActive)
                 }
             }
         }
@@ -484,7 +502,7 @@ struct HomeworkPlannerView: View {
         HStack {
             Text("\(viewModel.filteredAssignments.count) assignments")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.tertiary)
 
             Spacer()
 
@@ -517,7 +535,7 @@ struct HomeworkPlannerView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "EEEE, MMM d"
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "calendar")
                     .foregroundStyle(.orange)
@@ -530,21 +548,18 @@ struct HomeworkPlannerView: View {
             }
 
             if items.isEmpty {
-                HStack {
-                    Spacer()
-                    VStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle")
-                            .font(.title2)
-                            .foregroundStyle(.green)
-                        Text("No assignments due")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 24)
-                    Spacer()
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                    Text("No assignments due")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
                 .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(.rect(cornerRadius: 14))
+                .clipShape(.rect(cornerRadius: 16))
             } else {
                 ForEach(items, id: \.id) { assignment in
                     assignmentCard(assignment)
@@ -556,23 +571,25 @@ struct HomeworkPlannerView: View {
     private var groupedAssignmentsList: some View {
         let groups = viewModel.groupedAssignments
 
-        return LazyVStack(spacing: 16) {
+        return LazyVStack(spacing: 20) {
             if !groups.isEmpty {
                 ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Image(systemName: group.icon)
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(Color.fromName(group.color))
                             Text(group.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.footnote.weight(.bold))
                                 .foregroundStyle(Color.fromName(group.color))
+                                .textCase(.uppercase)
+                                .tracking(0.3)
                             Spacer()
                             Text("\(group.assignments.count)")
-                                .font(.caption.weight(.bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.fromName(group.color))
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
+                                .padding(.vertical, 3)
                                 .background(Color.fromName(group.color).opacity(0.12))
                                 .clipShape(Capsule())
                         }
@@ -594,10 +611,10 @@ struct HomeworkPlannerView: View {
             selectedAssignment = assignment
         } label: {
             HStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 3)
                     .fill(Color.fromName(assignment.type.colorName).gradient)
                     .frame(width: 4)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
 
                 HStack(spacing: 12) {
                     Button {
@@ -605,24 +622,25 @@ struct HomeworkPlannerView: View {
                             viewModel.toggleCompletion(assignment)
                         }
                     } label: {
-                        Image(systemName: assignment.isCompleted ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(assignment.isCompleted ? .green : Color(.tertiaryLabel))
-                            .symbolEffect(.bounce, value: viewModel.recentlyCompletedId == assignment.id)
+                        ZStack {
+                            Circle()
+                                .fill(assignment.isCompleted ? Color.green.opacity(0.12) : Color(.quaternarySystemFill))
+                                .frame(width: 32, height: 32)
+                            Image(systemName: assignment.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(assignment.isCompleted ? .green : Color(.tertiaryLabel))
+                                .symbolEffect(.bounce, value: viewModel.recentlyCompletedId == assignment.id)
+                        }
                     }
                     .buttonStyle(.plain)
 
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
-                            Image(systemName: assignment.type.iconName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color.fromName(assignment.type.colorName))
-
                             Text(assignment.title)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(assignment.isCompleted ? .secondary : .primary)
                                 .strikethrough(assignment.isCompleted)
-                                .lineLimit(1)
+                                .lineLimit(2)
 
                             if assignment.isFromGoogleClassroom {
                                 Image(systemName: "building.columns.fill")
@@ -631,23 +649,28 @@ struct HomeworkPlannerView: View {
                             }
                         }
 
-                        HStack(spacing: 8) {
-                            Label(assignment.className, systemImage: "folder.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        HStack(spacing: 6) {
+                            HStack(spacing: 3) {
+                                Image(systemName: assignment.type.iconName)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(Color.fromName(assignment.type.colorName))
+                                Text(assignment.className)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
 
-                            Text("\u{00B7}")
-                                .font(.caption)
+                            Text("\u{2022}")
+                                .font(.system(size: 8))
                                 .foregroundStyle(.quaternary)
 
-                            Label(formattedDueDate(assignment), systemImage: "calendar")
+                            Text(formattedDueDate(assignment))
                                 .font(.caption)
                                 .foregroundStyle(dueDateColor(assignment))
 
                             if assignment.estimatedMinutes > 0 {
-                                Text("\u{00B7}")
-                                    .font(.caption)
+                                Text("\u{2022}")
+                                    .font(.system(size: 8))
                                     .foregroundStyle(.quaternary)
 
                                 HStack(spacing: 2) {
@@ -667,7 +690,7 @@ struct HomeworkPlannerView: View {
 
                     Spacer(minLength: 4)
 
-                    VStack(alignment: .trailing, spacing: 4) {
+                    VStack(alignment: .trailing, spacing: 6) {
                         priorityBadge(assignment)
 
                         if isTimerActive {
@@ -684,7 +707,8 @@ struct HomeworkPlannerView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, 14)
                 .padding(.vertical, 12)
             }
             .background(
@@ -692,14 +716,15 @@ struct HomeworkPlannerView: View {
                 Color.blue.opacity(0.04) :
                 Color(.secondarySystemGroupedBackground)
             )
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 16))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(
                         isTimerActive ? Color.blue.opacity(0.3) : borderColor(assignment),
                         lineWidth: isTimerActive ? 1.5 : 1
                     )
             )
+            .shadow(color: assignment.isOverdue ? Color.red.opacity(0.08) : .clear, radius: 4, y: 2)
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: assignment.isCompleted)
@@ -746,28 +771,6 @@ struct HomeworkPlannerView: View {
                 Label("Delete", systemImage: "trash")
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                withAnimation {
-                    viewModel.deleteAssignment(assignment)
-                }
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button {
-                withAnimation(.spring(duration: 0.3)) {
-                    viewModel.toggleCompletion(assignment)
-                }
-            } label: {
-                Label(
-                    assignment.isCompleted ? "Undo" : "Done",
-                    systemImage: assignment.isCompleted ? "arrow.uturn.backward" : "checkmark"
-                )
-            }
-            .tint(.green)
-        }
         .transition(.asymmetric(
             insertion: .opacity.combined(with: .move(edge: .top)),
             removal: .opacity.combined(with: .scale(scale: 0.95))
@@ -799,7 +802,7 @@ struct HomeworkPlannerView: View {
         Image(systemName: assignment.priority.iconName)
             .font(.caption2.weight(.bold))
             .foregroundStyle(Color.fromName(assignment.priority.colorName))
-            .frame(width: 22, height: 22)
+            .frame(width: 24, height: 24)
             .background(Color.fromName(assignment.priority.colorName).opacity(0.12))
             .clipShape(Circle())
     }
@@ -808,16 +811,16 @@ struct HomeworkPlannerView: View {
         Text(text)
             .font(.system(size: 9, weight: .heavy))
             .foregroundStyle(.white)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(color)
+            .background(color.gradient)
             .clipShape(Capsule())
     }
 
     private func borderColor(_ assignment: Assignment) -> Color {
-        if assignment.isOverdue { return Color.red.opacity(0.3) }
+        if assignment.isOverdue { return Color.red.opacity(0.25) }
         if assignment.isDueToday { return Color.orange.opacity(0.2) }
-        if assignment.isDueSoon { return Color.orange.opacity(0.15) }
+        if assignment.isDueSoon { return Color.orange.opacity(0.12) }
         return .clear
     }
 
@@ -854,18 +857,22 @@ struct HomeworkPlannerView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 24) {
             ZStack {
                 Circle()
-                    .fill(Color.orange.opacity(0.1))
-                    .frame(width: 100, height: 100)
+                    .fill(Color.orange.opacity(0.08))
+                    .frame(width: 120, height: 120)
+
+                Circle()
+                    .fill(Color.orange.opacity(0.12))
+                    .frame(width: 80, height: 80)
 
                 Image(systemName: "text.book.closed.fill")
-                    .font(.system(size: 40))
+                    .font(.system(size: 36))
                     .foregroundStyle(.orange)
             }
 
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Text("No Assignments Yet")
                     .font(.title3.weight(.bold))
 
@@ -930,10 +937,15 @@ struct HomeworkPlannerView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     if !classroomViewModel.isSignedIn {
-                        VStack(spacing: 16) {
-                            Image(systemName: "building.columns.fill")
-                                .font(.system(size: 56))
-                                .foregroundStyle(.blue)
+                        VStack(spacing: 20) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.blue.opacity(0.08))
+                                    .frame(width: 100, height: 100)
+                                Image(systemName: "building.columns.fill")
+                                    .font(.system(size: 40))
+                                    .foregroundStyle(.blue)
+                            }
 
                             Text("Connect Google Classroom")
                                 .font(.title3.bold())
@@ -967,10 +979,15 @@ struct HomeworkPlannerView: View {
                         }
                         .padding(.top, 60)
                     } else {
-                        VStack(spacing: 16) {
-                            Image(systemName: "arrow.down.doc.fill")
-                                .font(.system(size: 44))
-                                .foregroundStyle(.green)
+                        VStack(spacing: 20) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.green.opacity(0.08))
+                                    .frame(width: 80, height: 80)
+                                Image(systemName: "arrow.down.doc.fill")
+                                    .font(.system(size: 32))
+                                    .foregroundStyle(.green)
+                            }
 
                             Text("Import Homework")
                                 .font(.title3.bold())
@@ -1131,7 +1148,7 @@ struct HomeworkPlannerView: View {
     }
 }
 
-private struct StatPill: View {
+private struct HomeworkStatPill: View {
     let icon: String
     let value: String
     let label: String
