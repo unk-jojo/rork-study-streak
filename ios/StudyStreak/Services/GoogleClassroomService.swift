@@ -1,23 +1,19 @@
 import Foundation
-import AuthenticationServices
+import GoogleSignIn
 
-class GoogleClassroomService: NSObject {
+class GoogleClassroomService {
     static let shared = GoogleClassroomService()
 
     private let googleClientId: String = Config.EXPO_PUBLIC_GOOGLE_CLIENT_ID
-
     private let classroomBaseURL = "https://classroom.googleapis.com/v1"
-    private let tokenURL = "https://oauth2.googleapis.com/token"
-    private let authURL = "https://accounts.google.com/o/oauth2/v2/auth"
-    private let keychain = KeychainService.shared
+    private let database = DatabaseService.shared
+    private let userRoleKey = "gc_user_role"
 
     private let studentScopes = [
         "https://www.googleapis.com/auth/classroom.courses.readonly",
         "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
         "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly",
-        "https://www.googleapis.com/auth/classroom.announcements.readonly",
-        "https://www.googleapis.com/auth/userinfo.profile",
-        "https://www.googleapis.com/auth/userinfo.email"
+        "https://www.googleapis.com/auth/classroom.announcements.readonly"
     ]
 
     private let teacherScopes = [
@@ -27,34 +23,19 @@ class GoogleClassroomService: NSObject {
         "https://www.googleapis.com/auth/classroom.rosters.readonly",
         "https://www.googleapis.com/auth/classroom.profile.emails",
         "https://www.googleapis.com/auth/classroom.profile.photos",
-        "https://www.googleapis.com/auth/classroom.announcements.readonly",
-        "https://www.googleapis.com/auth/userinfo.profile",
-        "https://www.googleapis.com/auth/userinfo.email"
+        "https://www.googleapis.com/auth/classroom.announcements.readonly"
     ]
 
-    private let accessTokenKey = "gc_access_token"
-    private let refreshTokenKey = "gc_refresh_token"
-    private let tokenExpiryKey = "gc_token_expiry"
-    private let userRoleKey = "gc_user_role"
-    private let userProfileKey = "gc_user_profile"
-
-    private var cachedToken: String?
-    private var tokenExpiry: Date?
-    private var isRefreshing = false
-    private let database = DatabaseService.shared
-
-    override init() {
-        super.init()
-        cachedToken = keychain.loadString(for: accessTokenKey)
-        let expiryTimestamp = database.getDouble(forKey: tokenExpiryKey)
-        if expiryTimestamp > 0 {
-            tokenExpiry = Date(timeIntervalSince1970: expiryTimestamp)
+    init() {
+        if !googleClientId.isEmpty {
+            GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: googleClientId)
         }
     }
 
     var isSignedIn: Bool {
-        let token = keychain.loadString(for: accessTokenKey)
-        return token != nil && !token!.isEmpty
+        guard let user = GIDSignIn.sharedInstance.currentUser else { return false }
+        let requiredScope = "https://www.googleapis.com/auth/classroom.courses.readonly"
+        return user.grantedScopes?.contains(requiredScope) == true
     }
 
     var savedRole: UserRole {
@@ -62,151 +43,94 @@ class GoogleClassroomService: NSObject {
         return UserRole(rawValue: raw) ?? .student
     }
 
-    var savedUserProfile: GCUserProfileResponse? {
-        keychain.loadCodable(for: userProfileKey, as: GCUserProfileResponse.self)
-    }
-
-    func buildAuthURL(role: UserRole) -> URL? {
-        let clientId = googleClientId
-        guard !clientId.isEmpty else { return nil }
-
-        let reversedClientId = clientId.components(separatedBy: ".").reversed().joined(separator: ".")
-        let redirectURI = "\(reversedClientId):/oauth2callback"
-        let scopes = role == .teacher ? teacherScopes : studentScopes
-        let scopeString = scopes.joined(separator: " ")
-
-        var components = URLComponents(string: authURL)
-        components?.queryItems = [
-            URLQueryItem(name: "client_id", value: clientId),
-            URLQueryItem(name: "redirect_uri", value: redirectURI),
-            URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: scopeString),
-            URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
-            URLQueryItem(name: "include_granted_scopes", value: "true")
-        ]
-        return components?.url
-    }
-
-    var callbackURLScheme: String {
-        let clientId = googleClientId
-        let reversedClientId = clientId.components(separatedBy: ".").reversed().joined(separator: ".")
-        return reversedClientId
+    var currentUserProfile: GCUserProfileResponse? {
+        guard let user = GIDSignIn.sharedInstance.currentUser,
+              let profile = user.profile else { return nil }
+        return GCUserProfileResponse(
+            id: user.userID ?? "",
+            name: GCName(
+                givenName: profile.givenName,
+                familyName: profile.familyName,
+                fullName: profile.name
+            ),
+            emailAddress: profile.email,
+            photoUrl: profile.imageURL(withDimension: 120)?.absoluteString
+        )
     }
 
     func saveRole(_ role: UserRole) {
         database.setString(role.rawValue, forKey: userRoleKey)
     }
 
-    func exchangeCodeForToken(code: String) async throws -> GCTokenResponse {
-        let clientId = googleClientId
-        let reversedClientId = clientId.components(separatedBy: ".").reversed().joined(separator: ".")
-        let redirectURI = "\(reversedClientId):/oauth2callback"
-
-        var request = URLRequest(url: URL(string: tokenURL)!)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
-
-        let bodyParams = [
-            "code=\(code)",
-            "client_id=\(clientId)",
-            "redirect_uri=\(redirectURI)",
-            "grant_type=authorization_code"
-        ].joined(separator: "&")
-        request.httpBody = Data(bodyParams.utf8)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw GoogleClassroomError.tokenExchangeFailed
+    func signIn(as role: UserRole) async throws {
+        guard !googleClientId.isEmpty else {
+            throw GoogleClassroomError.missingClientId
         }
 
-        guard httpResponse.statusCode == 200 else {
-            if let errorBody = try? JSONDecoder().decode(GCOAuthError.self, from: data) {
-                throw GoogleClassroomError.oauthError(errorBody.error_description ?? errorBody.error)
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: googleClientId)
+
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let rootVC = scene.windows.first?.rootViewController else {
+            throw GoogleClassroomError.noPresentingViewController
+        }
+
+        let scopes = role == .teacher ? teacherScopes : studentScopes
+
+        let result = try await GIDSignIn.sharedInstance.signIn(
+            withPresenting: rootVC,
+            hint: nil,
+            additionalScopes: scopes
+        )
+
+        let grantedScopes = result.user.grantedScopes ?? []
+        let hasClassroom = grantedScopes.contains("https://www.googleapis.com/auth/classroom.courses.readonly")
+
+        if !hasClassroom {
+            _ = try await result.user.addScopes(scopes, presenting: rootVC)
+            let updatedScopes = GIDSignIn.sharedInstance.currentUser?.grantedScopes ?? []
+            guard updatedScopes.contains("https://www.googleapis.com/auth/classroom.courses.readonly") else {
+                throw GoogleClassroomError.scopesDenied
             }
-            throw GoogleClassroomError.tokenExchangeFailed
         }
 
-        let tokenResponse = try JSONDecoder().decode(GCTokenResponse.self, from: data)
-        saveTokens(tokenResponse)
-        return tokenResponse
+        saveRole(role)
     }
 
-    func saveTokens(_ response: GCTokenResponse) {
-        try? keychain.saveString(response.access_token, for: accessTokenKey)
-        cachedToken = response.access_token
-        if let refreshToken = response.refresh_token {
-            try? keychain.saveString(refreshToken, for: refreshTokenKey)
+    func restorePreviousSignIn() async throws {
+        let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+        let hasClassroom = user.grantedScopes?.contains("https://www.googleapis.com/auth/classroom.courses.readonly") == true
+        guard hasClassroom else {
+            throw GoogleClassroomError.scopesDenied
         }
-        let expiry = Date().addingTimeInterval(TimeInterval(response.expires_in - 60))
-        tokenExpiry = expiry
-        database.setDouble(expiry.timeIntervalSince1970, forKey: tokenExpiryKey)
     }
 
-    func saveProfile(_ profile: GCUserProfileResponse) {
-        try? keychain.saveCodable(profile, for: userProfileKey)
-    }
-
-    func refreshAccessToken() async throws {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-
-        guard let refreshToken = keychain.loadString(for: refreshTokenKey) else {
-            throw GoogleClassroomError.notSignedIn
-        }
-
-        let clientId = googleClientId
-        var request = URLRequest(url: URL(string: tokenURL)!)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
-
-        let bodyParams = [
-            "refresh_token=\(refreshToken)",
-            "client_id=\(clientId)",
-            "grant_type=refresh_token"
-        ].joined(separator: "&")
-        request.httpBody = Data(bodyParams.utf8)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw GoogleClassroomError.tokenRefreshFailed
-        }
-
-        guard httpResponse.statusCode == 200 else {
-            if httpResponse.statusCode == 400 || httpResponse.statusCode == 401 {
-                signOut()
-                throw GoogleClassroomError.sessionExpired
-            }
-            throw GoogleClassroomError.tokenRefreshFailed
-        }
-
-        let tokenResponse = try JSONDecoder().decode(GCTokenResponse.self, from: data)
-        saveTokens(tokenResponse)
+    func signOut() {
+        GIDSignIn.sharedInstance.signOut()
+        database.removeValue(forKey: userRoleKey)
     }
 
     private func getValidAccessToken() async throws -> String {
-        if let expiry = tokenExpiry, expiry < Date() {
-            try await refreshAccessToken()
-        }
-
-        if let token = cachedToken, !token.isEmpty {
-            return token
-        }
-
-        guard let token = keychain.loadString(for: accessTokenKey), !token.isEmpty else {
+        guard let user = GIDSignIn.sharedInstance.currentUser else {
             throw GoogleClassroomError.notSignedIn
         }
-        cachedToken = token
+
+        try await user.refreshTokensIfNeeded()
+
+        guard let token = user.accessToken.tokenString as String?, !token.isEmpty else {
+            throw GoogleClassroomError.notSignedIn
+        }
+
         return token
     }
 
     private func authenticatedRequest(url: String) async throws -> (Data, HTTPURLResponse) {
         let token = try await getValidAccessToken()
 
-        var request = URLRequest(url: URL(string: url)!)
+        guard let requestURL = URL(string: url) else {
+            throw GoogleClassroomError.apiFailed
+        }
+
+        var request = URLRequest(url: requestURL)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 30
 
@@ -216,8 +140,13 @@ class GoogleClassroomService: NSObject {
         }
 
         if httpResponse.statusCode == 401 {
-            try await refreshAccessToken()
-            let newToken = try await getValidAccessToken()
+            guard let user = GIDSignIn.sharedInstance.currentUser else {
+                throw GoogleClassroomError.sessionExpired
+            }
+            try await user.refreshTokensIfNeeded()
+            guard let newToken = user.accessToken.tokenString as String? else {
+                throw GoogleClassroomError.sessionExpired
+            }
             request.setValue("Bearer \(newToken)", forHTTPHeaderField: "Authorization")
             let (retryData, retryResponse) = try await URLSession.shared.data(for: request)
             guard let retryHttp = retryResponse as? HTTPURLResponse else {
@@ -256,36 +185,24 @@ class GoogleClassroomService: NSObject {
 
     func fetchCourseWork(courseId: String) async throws -> [GCCourseWork] {
         let urlString = "\(classroomBaseURL)/courses/\(courseId)/courseWork?pageSize=30&orderBy=dueDate%20asc"
-
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
-
+        guard httpResponse.statusCode == 200 else { return [] }
         let workResponse = try JSONDecoder().decode(GCCourseWorkResponse.self, from: data)
         return workResponse.courseWork ?? []
     }
 
     func fetchAnnouncements(courseId: String) async throws -> [GCAnnouncement] {
         let urlString = "\(classroomBaseURL)/courses/\(courseId)/announcements?pageSize=10&orderBy=updateTime%20desc"
-
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
-
+        guard httpResponse.statusCode == 200 else { return [] }
         let announcementResponse = try JSONDecoder().decode(GCAnnouncementsResponse.self, from: data)
         return announcementResponse.announcements ?? []
     }
 
     func fetchStudentSubmissions(courseId: String, courseWorkId: String) async throws -> [GCStudentSubmission] {
         let urlString = "\(classroomBaseURL)/courses/\(courseId)/courseWork/\(courseWorkId)/studentSubmissions?pageSize=5"
-
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-        guard httpResponse.statusCode == 200 else {
-            return []
-        }
-
+        guard httpResponse.statusCode == 200 else { return [] }
         let submissionResponse = try JSONDecoder().decode(GCSubmissionsResponse.self, from: data)
         return submissionResponse.studentSubmissions ?? []
     }
@@ -301,9 +218,7 @@ class GoogleClassroomService: NSObject {
             }
 
             let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-            guard httpResponse.statusCode == 200 else {
-                return []
-            }
+            guard httpResponse.statusCode == 200 else { return [] }
 
             let studentsResponse = try JSONDecoder().decode(GCStudentsResponse.self, from: data)
             if let students = studentsResponse.students {
@@ -326,9 +241,7 @@ class GoogleClassroomService: NSObject {
             }
 
             let (data, httpResponse) = try await authenticatedRequest(url: urlString)
-            guard httpResponse.statusCode == 200 else {
-                return allSubmissions
-            }
+            guard httpResponse.statusCode == 200 else { return allSubmissions }
 
             let submissionResponse = try JSONDecoder().decode(GCSubmissionsResponse.self, from: data)
             if let subs = submissionResponse.studentSubmissions {
@@ -369,38 +282,22 @@ class GoogleClassroomService: NSObject {
         guard httpResponse.statusCode == 200 else {
             throw GoogleClassroomError.apiFailed
         }
-
-        let profile = try JSONDecoder().decode(GCUserProfileResponse.self, from: data)
-        saveProfile(profile)
-        return profile
-    }
-
-    func signOut() {
-        keychain.delete(accessTokenKey)
-        keychain.delete(refreshTokenKey)
-        keychain.delete(userProfileKey)
-        cachedToken = nil
-        tokenExpiry = nil
-        database.removeValue(forKey: tokenExpiryKey)
-        database.removeValue(forKey: userRoleKey)
+        return try JSONDecoder().decode(GCUserProfileResponse.self, from: data)
     }
 }
 
-nonisolated struct GCOAuthError: Codable, Sendable {
-    let error: String
-    let error_description: String?
-}
-
-nonisolated enum GoogleClassroomError: Error, LocalizedError {
+nonisolated enum GoogleClassroomError: Error, LocalizedError, Sendable {
     case notSignedIn
     case tokenExchangeFailed
     case tokenRefreshFailed
     case sessionExpired
     case apiFailed
     case missingClientId
+    case scopesDenied
+    case noPresentingViewController
     case oauthError(String)
 
-    var errorDescription: String? {
+    nonisolated var errorDescription: String? {
         switch self {
         case .notSignedIn: return "Not signed in to Google Classroom"
         case .tokenExchangeFailed: return "Failed to authenticate with Google. Please try again."
@@ -408,6 +305,8 @@ nonisolated enum GoogleClassroomError: Error, LocalizedError {
         case .sessionExpired: return "Your session has expired. Please sign in again."
         case .apiFailed: return "Failed to fetch data from Google Classroom"
         case .missingClientId: return "Google Client ID not configured"
+        case .scopesDenied: return "Google Classroom permissions were not granted. Please try again and allow access."
+        case .noPresentingViewController: return "Unable to present sign-in. Please try again."
         case .oauthError(let msg): return msg
         }
     }

@@ -160,6 +160,11 @@ struct SubjectsView: View {
             .sheet(item: $editingSubject) { subject in
                 EditSubjectSheet(viewModel: viewModel, subject: subject)
             }
+            .navigationDestination(for: UUID.self) { subjectId in
+                if let subject = viewModel.subject(for: subjectId) {
+                    SubjectDetailView(subject: subject, viewModel: viewModel)
+                }
+            }
         }
     }
 
@@ -204,9 +209,7 @@ struct SubjectsView: View {
     private var listContent: some View {
         LazyVStack(spacing: 12) {
             ForEach(filteredSubjects) { subject in
-                NavigationLink {
-                    SubjectDetailView(subject: subject, viewModel: viewModel)
-                } label: {
+                NavigationLink(value: subject.id) {
                     SubjectCard(subject: subject, viewModel: viewModel, onToggleFavorite: {
                         withAnimation(.snappy) { viewModel.toggleFavorite(subject) }
                     })
@@ -222,9 +225,7 @@ struct SubjectsView: View {
     private var gridContent: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             ForEach(filteredSubjects) { subject in
-                NavigationLink {
-                    SubjectDetailView(subject: subject, viewModel: viewModel)
-                } label: {
+                NavigationLink(value: subject.id) {
                     SubjectGridCard(subject: subject, viewModel: viewModel)
                 }
                 .buttonStyle(.plain)

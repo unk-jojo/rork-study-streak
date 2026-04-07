@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import AuthenticationServices
+import GoogleSignIn
 
 @Observable
 class GoogleClassroomViewModel {
@@ -50,77 +50,60 @@ class GoogleClassroomViewModel {
     }
 
     private let service = GoogleClassroomService.shared
-    private var authSession: ASWebAuthenticationSession?
-    private var contextProvider: PresentationContextProvider?
 
     init() {
         isSignedIn = service.isSignedIn
         userRole = service.savedRole
-        userProfile = service.savedUserProfile
+        userProfile = service.currentUserProfile
+        tryRestorePreviousSignIn()
+    }
+
+    private func tryRestorePreviousSignIn() {
+        guard !isSignedIn else { return }
+        Task {
+            do {
+                try await service.restorePreviousSignIn()
+                isSignedIn = service.isSignedIn
+                userProfile = service.currentUserProfile
+                if isSignedIn {
+                    await loadInitialData()
+                }
+            } catch {}
+        }
     }
 
     func signIn(as role: UserRole) {
         userRole = role
         service.saveRole(role)
         signInError = nil
-
-        guard let authURL = service.buildAuthURL(role: role) else {
-            signInError = "Google Client ID not configured. Add it in project settings."
-            return
-        }
-
-        let scheme = service.callbackURLScheme
         isSigningIn = true
 
-        let session = ASWebAuthenticationSession(url: authURL, callback: .customScheme(scheme)) { [weak self] callbackURL, error in
-            Task { @MainActor in
-                guard let self else { return }
-                defer { self.isSigningIn = false }
+        Task {
+            defer { isSigningIn = false }
 
-                if let error {
-                    if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        return
-                    }
-                    self.signInError = "Sign-in failed: \(error.localizedDescription)"
+            do {
+                try await service.signIn(as: role)
+                isSignedIn = true
+                userProfile = service.currentUserProfile
+                await loadInitialData()
+            } catch let error as GoogleClassroomError {
+                if case .scopesDenied = error {
+                    signInError = error.localizedDescription
+                } else if case .missingClientId = error {
+                    signInError = "Google Client ID not configured. Add it in project settings."
+                } else if case .noPresentingViewController = error {
+                    signInError = error.localizedDescription
+                } else {
+                    signInError = error.localizedDescription
+                }
+            } catch {
+                let nsError = error as NSError
+                if nsError.code == GIDSignInError.canceled.rawValue {
                     return
                 }
-
-                guard let callbackURL,
-                      let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
-                      let code = components.queryItems?.first(where: { $0.name == "code" })?.value else {
-                    self.signInError = "Failed to get authorization code. Please try again."
-                    return
-                }
-
-                if let errorParam = components.queryItems?.first(where: { $0.name == "error" })?.value {
-                    self.signInError = "Google returned an error: \(errorParam)"
-                    return
-                }
-
-                do {
-                    _ = try await self.service.exchangeCodeForToken(code: code)
-                    self.isSignedIn = true
-                    await self.loadInitialData()
-                } catch {
-                    self.signInError = error.localizedDescription
-                }
+                signInError = "Sign-in failed: \(error.localizedDescription)"
             }
         }
-
-        session.prefersEphemeralWebBrowserSession = false
-
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let window = scene.windows.first,
-              window.rootViewController != nil else {
-            isSigningIn = false
-            return
-        }
-
-        let provider = PresentationContextProvider(anchor: window)
-        contextProvider = provider
-        authSession = session
-        session.presentationContextProvider = provider
-        session.start()
     }
 
     func signOut() {
@@ -141,8 +124,7 @@ class GoogleClassroomViewModel {
         selectedCourseFilter = nil
         searchText = ""
         signInError = nil
-        authSession = nil
-        contextProvider = nil
+        lastSyncedAt = nil
     }
 
     func loadInitialData() async {
@@ -312,10 +294,14 @@ class GoogleClassroomViewModel {
     }
 
     func loadStudentProfile() async {
-        guard userProfile == nil else { return }
-        do {
-            userProfile = try await service.fetchUserProfile()
-        } catch {}
+        if userProfile == nil {
+            userProfile = service.currentUserProfile
+        }
+        if userProfile == nil {
+            do {
+                userProfile = try await service.fetchUserProfile()
+            } catch {}
+        }
     }
 
     func loadAllSubmissionsParallel() async {
@@ -351,9 +337,12 @@ class GoogleClassroomViewModel {
         isLoadingStudents = true
         defer { isLoadingStudents = false }
 
-        do {
-            userProfile = try await service.fetchUserProfile()
-        } catch {}
+        if userProfile == nil {
+            userProfile = service.currentUserProfile
+        }
+        if userProfile == nil {
+            do { userProfile = try await service.fetchUserProfile() } catch {}
+        }
 
         for course in courses {
             do {
@@ -740,17 +729,5 @@ struct GCWeekDay {
 
     var isToday: Bool {
         Calendar.current.isDateInToday(date)
-    }
-}
-
-final class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
-    let anchor: ASPresentationAnchor
-
-    init(anchor: ASPresentationAnchor) {
-        self.anchor = anchor
-    }
-
-    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated { anchor }
     }
 }

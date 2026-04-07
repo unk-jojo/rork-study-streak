@@ -411,6 +411,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppleMusicUsageDescription = "StudyStreakTracker uses Music access to play study playlists and help you focus.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "StudyStreakTracker uses the camera to scan homework assignments.";
@@ -453,6 +454,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppleMusicUsageDescription = "StudyStreakTracker uses Music access to play study playlists and help you focus.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "StudyStreakTracker uses the camera to scan homework assignments.";
