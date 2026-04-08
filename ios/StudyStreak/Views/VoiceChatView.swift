@@ -19,31 +19,11 @@ struct VoiceChatView: View {
     @State private var showParticipantsList: Bool = false
     @State private var isScreenSharing: Bool = false
     @State private var showLeaveConfirmation: Bool = false
-    @State private var showEffects: Bool = false
-    @State private var selectedEffect: VoiceEffect = .none
     @State private var unreadChatCount: Int = 0
     @Environment(\.dismiss) private var dismiss
 
     enum ConnectionState {
         case connecting, connected, reconnecting
-    }
-
-    enum VoiceEffect: String, CaseIterable {
-        case none = "None"
-        case echo = "Echo"
-        case deep = "Deep"
-        case robot = "Robot"
-        case whisper = "Whisper"
-
-        var icon: String {
-            switch self {
-            case .none: return "waveform"
-            case .echo: return "waveform.path.ecg"
-            case .deep: return "waveform.badge.minus"
-            case .robot: return "cpu"
-            case .whisper: return "wind"
-            }
-        }
     }
 
     init(title: String, accentColor: Color, participantNames: [(name: String, emoji: String)]) {
@@ -86,11 +66,6 @@ struct VoiceChatView: View {
                         .padding(.horizontal, 20)
 
                     Spacer()
-
-                    if showEffects {
-                        effectsPicker
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
 
                     if showChat {
                         chatOverlay
@@ -287,52 +262,6 @@ struct VoiceChatView: View {
         }
     }
 
-    private var effectsPicker: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("Voice Effects")
-                    .font(.subheadline.bold())
-                Spacer()
-                Button {
-                    withAnimation(.spring(duration: 0.3)) {
-                        showEffects = false
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            HStack(spacing: 10) {
-                ForEach(VoiceEffect.allCases, id: \.self) { effect in
-                    Button {
-                        withAnimation(.spring(duration: 0.2)) {
-                            selectedEffect = effect
-                        }
-                    } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: effect.icon)
-                                .font(.body)
-                                .frame(width: 44, height: 44)
-                                .background(selectedEffect == effect ? accentColor.opacity(0.15) : Color(.tertiarySystemFill))
-                                .foregroundStyle(selectedEffect == effect ? accentColor : .secondary)
-                                .clipShape(Circle())
-
-                            Text(effect.rawValue)
-                                .font(.system(size: 9))
-                                .foregroundStyle(selectedEffect == effect ? accentColor : .secondary)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(.ultraThinMaterial)
-        .clipShape(.rect(cornerRadius: 20))
-        .padding(.horizontal, 12)
-    }
-
     private var chatOverlay: some View {
         VStack(spacing: 0) {
             HStack {
@@ -487,18 +416,6 @@ struct VoiceChatView: View {
                 .sensoryFeedback(.impact(weight: .medium), trigger: isHandRaised)
 
                 VoiceControlButton(
-                    icon: "sparkles",
-                    label: "Effects",
-                    isActive: showEffects || selectedEffect != .none,
-                    activeColor: .purple
-                ) {
-                    withAnimation(.spring(duration: 0.3)) {
-                        showEffects.toggle()
-                        if showEffects { showChat = false }
-                    }
-                }
-
-                VoiceControlButton(
                     icon: "bubble.left.fill",
                     label: "Chat",
                     isActive: showChat,
@@ -508,7 +425,6 @@ struct VoiceChatView: View {
                     withAnimation(.spring(duration: 0.3)) {
                         showChat.toggle()
                         if showChat {
-                            showEffects = false
                             unreadChatCount = 0
                         }
                     }
