@@ -766,12 +766,21 @@ class MusicService {
         configureAudioSession()
         lastPlaybackError = nil
         do {
-            var request = MusicLibraryRequest<Album>()
-            request.filter(matching: \.id, equalTo: MusicItemID(id))
-            let response = try await request.response()
-            guard let album = response.items.first else {
-                lastPlaybackError = "Album not found in your library"
-                return
+            var libraryRequest = MusicLibraryRequest<Album>()
+            libraryRequest.filter(matching: \.id, equalTo: MusicItemID(id))
+            let libraryResponse = try await libraryRequest.response()
+
+            let album: Album
+            if let libraryAlbum = libraryResponse.items.first {
+                album = libraryAlbum
+            } else {
+                let catalogRequest = MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(id))
+                let catalogResponse = try await catalogRequest.response()
+                guard let catalogAlbum = catalogResponse.items.first else {
+                    lastPlaybackError = "Album not found"
+                    return
+                }
+                album = catalogAlbum
             }
 
             let detailedAlbum = try await album.with([.tracks])
@@ -782,6 +791,140 @@ class MusicService {
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.prepareToPlay()
+            try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
+            startProgressTracking()
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
+    }
+
+    func fetchAlbumTracks(id: String) async -> [MusicTrackResult] {
+        do {
+            var libraryRequest = MusicLibraryRequest<Album>()
+            libraryRequest.filter(matching: \.id, equalTo: MusicItemID(id))
+            let libraryResponse = try await libraryRequest.response()
+
+            let album: Album
+            if let libraryAlbum = libraryResponse.items.first {
+                album = libraryAlbum
+            } else {
+                let catalogRequest = MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(id))
+                let catalogResponse = try await catalogRequest.response()
+                guard let catalogAlbum = catalogResponse.items.first else { return [] }
+                album = catalogAlbum
+            }
+
+            let detailedAlbum = try await album.with([.tracks])
+            guard let tracks = detailedAlbum.tracks else { return [] }
+
+            return tracks.compactMap { track -> MusicTrackResult? in
+                switch track {
+                case .song(let song):
+                    return MusicTrackResult(
+                        id: song.id.rawValue,
+                        title: song.title,
+                        artist: song.artistName,
+                        albumName: song.albumTitle ?? "",
+                        artworkURL: song.artwork?.url(width: 200, height: 200)?.absoluteString,
+                        durationSeconds: Int(song.duration ?? 0),
+                        previewURL: nil,
+                        appleMusicID: song.id.rawValue,
+                        spotifyURI: nil
+                    )
+                default:
+                    return nil
+                }
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func playAlbumStartingAt(albumID: String, trackID: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
+        do {
+            var libraryRequest = MusicLibraryRequest<Album>()
+            libraryRequest.filter(matching: \.id, equalTo: MusicItemID(albumID))
+            let libraryResponse = try await libraryRequest.response()
+
+            let album: Album
+            if let libraryAlbum = libraryResponse.items.first {
+                album = libraryAlbum
+            } else {
+                let catalogRequest = MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(albumID))
+                let catalogResponse = try await catalogRequest.response()
+                guard let catalogAlbum = catalogResponse.items.first else {
+                    lastPlaybackError = "Album not found"
+                    return
+                }
+                album = catalogAlbum
+            }
+
+            let detailedAlbum = try await album.with([.tracks])
+            guard let tracks = detailedAlbum.tracks, !tracks.isEmpty else {
+                lastPlaybackError = "This album has no playable tracks"
+                return
+            }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+
+            if let startIndex = tracks.firstIndex(where: {
+                switch $0 {
+                case .song(let song): return song.id.rawValue == trackID
+                default: return false
+                }
+            }) {
+                player.queue = ApplicationMusicPlayer.Queue(for: tracks, startingAt: tracks[startIndex])
+            }
+
+            try await player.prepareToPlay()
+            try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
+            startProgressTracking()
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
+    }
+
+    func playSongsStartingAt(songs: [MusicTrackResult], startID: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
+        do {
+            let ids = songs.compactMap { $0.appleMusicID }
+            guard !ids.isEmpty else {
+                lastPlaybackError = "No playable songs"
+                return
+            }
+
+            var allSongs: [Song] = []
+            for id in ids {
+                let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+                let response = try await request.response()
+                if let song = response.items.first {
+                    allSongs.append(song)
+                }
+            }
+
+            guard !allSongs.isEmpty else {
+                lastPlaybackError = "No playable songs found"
+                return
+            }
+
+            let player = ApplicationMusicPlayer.shared
+            if let startSong = allSongs.first(where: { $0.id.rawValue == startID }) {
+                player.queue = ApplicationMusicPlayer.Queue(for: allSongs, startingAt: startSong)
+            } else {
+                player.queue = ApplicationMusicPlayer.Queue(for: allSongs)
+            }
+
             try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(200))

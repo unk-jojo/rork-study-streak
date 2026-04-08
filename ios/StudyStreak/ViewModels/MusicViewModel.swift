@@ -65,6 +65,10 @@ class MusicViewModel {
     var showAllLibrarySongs: Bool = false
     var showAllLibraryArtists: Bool = false
 
+    var albumDetailTracks: [MusicTrackResult] = []
+    var isLoadingAlbumTracks: Bool = false
+    var selectedAlbumDetail: AppleMusicLibraryAlbum?
+
     var sleepTimerMinutes: Int? = nil
     var sleepTimerRemaining: TimeInterval = 0
     var isSleepTimerActive: Bool = false
@@ -324,6 +328,49 @@ class MusicViewModel {
         currentArtworkURL = album.artworkURL
         currentAlbumName = album.title
         await musicService.playAlbum(id: album.id)
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
+    }
+
+    func loadAlbumTracks(_ album: AppleMusicLibraryAlbum) async {
+        selectedAlbumDetail = album
+        isLoadingAlbumTracks = true
+        albumDetailTracks = await musicService.fetchAlbumTracks(id: album.id)
+        isLoadingAlbumTracks = false
+    }
+
+    func playAlbumTrack(_ track: MusicTrackResult, in album: AppleMusicLibraryAlbum) async {
+        spotifyPreviewPlayer.stop()
+        playbackError = nil
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL ?? album.artworkURL
+        currentAlbumName = album.title
+
+        guard let trackID = track.appleMusicID else { return }
+        await musicService.playAlbumStartingAt(albumID: album.id, trackID: trackID)
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
+    }
+
+    func playSearchResultsStartingAt(_ track: MusicTrackResult, from results: [MusicTrackResult]) async {
+        spotifyPreviewPlayer.stop()
+        playbackError = nil
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL
+        currentAlbumName = track.albumName
+
+        guard let trackID = track.appleMusicID else { return }
+        await musicService.playSongsStartingAt(songs: results, startID: trackID)
         if let error = musicService.lastPlaybackError {
             showError(error)
         } else {

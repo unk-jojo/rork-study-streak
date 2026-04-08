@@ -12,6 +12,7 @@ struct MusicView: View {
     @State private var showLibraryPlaylistDetail: AppleMusicLibraryPlaylist?
     @State private var showArtistDetail: AppleMusicLibraryArtist?
     @State private var selectedSpotifyCategoryForSheet: SpotifyCategoryResult?
+    @State private var showAlbumDetail: AppleMusicLibraryAlbum?
 
     var body: some View {
         NavigationStack {
@@ -121,6 +122,11 @@ struct MusicView: View {
             }
             .sheet(item: $selectedSpotifyCategoryForSheet) { category in
                 SpotifyCategoryDetailSheet(category: category, viewModel: viewModel)
+                    .presentationDetents([.medium, .large])
+                    .presentationContentInteraction(.scrolls)
+            }
+            .sheet(item: $showAlbumDetail) { album in
+                AlbumDetailSheet(album: album, viewModel: viewModel)
                     .presentationDetents([.medium, .large])
                     .presentationContentInteraction(.scrolls)
             }
@@ -636,7 +642,7 @@ struct MusicView: View {
                 ], spacing: 12) {
                     ForEach(items) { album in
                         LibraryAlbumGridCard(album: album) {
-                            Task { await viewModel.playLibraryAlbum(album) }
+                            showAlbumDetail = album
                         }
                     }
                 }
@@ -931,7 +937,7 @@ struct MusicView: View {
                     accentColor: .pink,
                     isPlaying: viewModel.isPlayingMusic && viewModel.currentTrackTitle == track.title && viewModel.isAppleMusicSource,
                     onTap: {
-                        Task { await viewModel.playAppleMusicTrack(track) }
+                        Task { await viewModel.playSearchResultsStartingAt(track, from: viewModel.musicService.appleMusicSearchResults) }
                     }
                 )
             }
@@ -3772,6 +3778,125 @@ nonisolated struct SpotifyGenreChip: Identifiable, Sendable {
         SpotifyGenreChip(id: "s_edm", label: "EDM", icon: "waveform", query: "edm electronic dance"),
         SpotifyGenreChip(id: "s_indie", label: "Indie", icon: "guitars.fill", query: "indie chill acoustic"),
     ]
+}
+
+private struct AlbumDetailSheet: View {
+    let album: AppleMusicLibraryAlbum
+    let viewModel: MusicViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    if let artworkURL = album.artworkURL, let url = URL(string: artworkURL) {
+                        Color(.tertiarySystemFill)
+                            .frame(width: 220, height: 220)
+                            .overlay {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().aspectRatio(contentMode: .fill)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                            }
+                            .clipShape(.rect(cornerRadius: 20))
+                            .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
+                    } else {
+                        RoundedRectangle(cornerRadius: 20)
+                            .fill(LinearGradient(colors: [.pink.opacity(0.6), .purple.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 220, height: 220)
+                            .overlay {
+                                Image(systemName: "square.stack")
+                                    .font(.system(size: 48))
+                                    .foregroundStyle(.white)
+                            }
+                    }
+
+                    VStack(spacing: 6) {
+                        Text(album.title)
+                            .font(.title3.bold())
+                            .multilineTextAlignment(.center)
+
+                        Text(album.artistName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        Text("\(album.trackCount) tracks")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            Task {
+                                await viewModel.playLibraryAlbum(album)
+                                dismiss()
+                            }
+                        } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(.pink.gradient)
+                                .clipShape(.rect(cornerRadius: 14))
+                        }
+
+                        Button {
+                            Task {
+                                await viewModel.playLibraryAlbum(album)
+                                viewModel.musicService.toggleShuffle()
+                                dismiss()
+                            }
+                        } label: {
+                            Label("Shuffle", systemImage: "shuffle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.pink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(.pink.opacity(0.12))
+                                .clipShape(.rect(cornerRadius: 14))
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    if viewModel.isLoadingAlbumTracks {
+                        ProgressView()
+                            .tint(.pink)
+                            .padding(.vertical, 20)
+                    } else if !viewModel.albumDetailTracks.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(viewModel.albumDetailTracks.enumerated()), id: \.element.id) { index, track in
+                                LibrarySongRow(
+                                    index: index + 1,
+                                    track: track,
+                                    isPlaying: viewModel.isPlayingMusic && viewModel.currentTrackTitle == track.title && viewModel.isAppleMusicSource,
+                                    onTap: {
+                                        Task { await viewModel.playAlbumTrack(track, in: album) }
+                                    }
+                                )
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 24)
+            }
+            .navigationTitle("Album")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                await viewModel.loadAlbumTracks(album)
+            }
+        }
+    }
 }
 
 private struct MusicServiceRow: View {
