@@ -17,10 +17,33 @@ struct VoiceChatView: View {
     @State private var audioLevelTimer: Task<Void, Never>?
     @State private var connectionState: ConnectionState = .connecting
     @State private var showParticipantsList: Bool = false
+    @State private var isScreenSharing: Bool = false
+    @State private var showLeaveConfirmation: Bool = false
+    @State private var showEffects: Bool = false
+    @State private var selectedEffect: VoiceEffect = .none
+    @State private var unreadChatCount: Int = 0
     @Environment(\.dismiss) private var dismiss
 
     enum ConnectionState {
         case connecting, connected, reconnecting
+    }
+
+    enum VoiceEffect: String, CaseIterable {
+        case none = "None"
+        case echo = "Echo"
+        case deep = "Deep"
+        case robot = "Robot"
+        case whisper = "Whisper"
+
+        var icon: String {
+            switch self {
+            case .none: return "waveform"
+            case .echo: return "waveform.path.ecg"
+            case .deep: return "waveform.badge.minus"
+            case .robot: return "cpu"
+            case .whisper: return "wind"
+            }
+        }
     }
 
     init(title: String, accentColor: Color, participantNames: [(name: String, emoji: String)]) {
@@ -51,12 +74,23 @@ struct VoiceChatView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
+                    if isScreenSharing {
+                        screenSharingBanner
+                            .padding(.top, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
                     Spacer()
 
                     participantsGrid
                         .padding(.horizontal, 20)
 
                     Spacer()
+
+                    if showEffects {
+                        effectsPicker
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
 
                     if showChat {
                         chatOverlay
@@ -72,8 +106,7 @@ struct VoiceChatView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
-                        cleanup()
-                        dismiss()
+                        showLeaveConfirmation = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.title3)
@@ -82,6 +115,17 @@ struct VoiceChatView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
+                        if connectionState == .connected {
+                            HStack(spacing: 3) {
+                                Circle()
+                                    .fill(.green)
+                                    .frame(width: 6, height: 6)
+                                Text(formattedDuration)
+                                    .font(.caption2.monospacedDigit().bold())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
                         Button {
                             withAnimation(.spring(duration: 0.3)) {
                                 showParticipantsList.toggle()
@@ -107,6 +151,15 @@ struct VoiceChatView: View {
             .sheet(isPresented: $showParticipantsList) {
                 ParticipantsListSheet(participants: participants, accentColor: accentColor)
                     .presentationDetents([.medium])
+            }
+            .confirmationDialog("Leave Voice Chat?", isPresented: $showLeaveConfirmation, titleVisibility: .visible) {
+                Button("Leave", role: .destructive) {
+                    cleanup()
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You will be disconnected from the voice chat.")
             }
         }
     }
@@ -136,52 +189,71 @@ struct VoiceChatView: View {
         .clipShape(Capsule())
     }
 
+    private var screenSharingBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.inset.filled.and.person.filled")
+                .font(.caption)
+                .foregroundStyle(.green)
+            Text("You're sharing your screen")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+            Spacer()
+            Button {
+                withAnimation(.spring(duration: 0.3)) {
+                    isScreenSharing = false
+                }
+            } label: {
+                Text("Stop")
+                    .font(.caption.bold())
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.red.opacity(0.12))
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.green.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 12))
+        .padding(.horizontal, 16)
+    }
+
     private var callHeader: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(connectionState == .connected ? .green : .orange)
                     .frame(width: 8, height: 8)
                     .overlay {
-                        Circle()
-                            .fill(connectionState == .connected ? .green.opacity(0.4) : .orange.opacity(0.4))
-                            .frame(width: 16, height: 16)
+                        if connectionState == .connected {
+                            Circle()
+                                .fill(.green.opacity(0.3))
+                                .frame(width: 16, height: 16)
+                        }
                     }
-                Text(connectionState == .connected ? "Voice Chat Active" : "Connecting...")
-                    .font(.caption.weight(.semibold))
+                Text(connectionState == .connected ? "Live" : "Connecting...")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(connectionState == .connected ? .green : .orange)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background((connectionState == .connected ? Color.green : Color.orange).opacity(0.1))
+            .clipShape(Capsule())
 
             Text(title)
                 .font(.title3.bold())
 
-            HStack(spacing: 16) {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock.fill")
-                        .font(.system(size: 10))
-                    Text(formattedDuration)
-                        .font(.caption.monospacedDigit())
-                }
-                .foregroundStyle(.secondary)
-
-                HStack(spacing: 4) {
-                    Image(systemName: "person.2.fill")
-                        .font(.system(size: 10))
-                    Text("\(participants.count) in call")
+            if let speaker = participants.first(where: { $0.isSpeaking && !$0.isMuted }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform")
+                        .font(.caption2)
+                        .symbolEffect(.variableColor.iterative, isActive: true)
+                    Text("\(speaker.isCurrentUser ? "You" : speaker.name) speaking")
                         .font(.caption)
                 }
-                .foregroundStyle(.secondary)
-
-                if participants.contains(where: { $0.isSpeaking && !$0.isMuted }) {
-                    HStack(spacing: 3) {
-                        ForEach(0..<3, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(accentColor)
-                                .frame(width: 2, height: CGFloat.random(in: 3...8))
-                        }
-                    }
-                    .frame(height: 10)
-                }
+                .foregroundStyle(accentColor)
+                .transition(.opacity)
             }
         }
     }
@@ -215,11 +287,67 @@ struct VoiceChatView: View {
         }
     }
 
+    private var effectsPicker: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Voice Effects")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button {
+                    withAnimation(.spring(duration: 0.3)) {
+                        showEffects = false
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            HStack(spacing: 10) {
+                ForEach(VoiceEffect.allCases, id: \.self) { effect in
+                    Button {
+                        withAnimation(.spring(duration: 0.2)) {
+                            selectedEffect = effect
+                        }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: effect.icon)
+                                .font(.body)
+                                .frame(width: 44, height: 44)
+                                .background(selectedEffect == effect ? accentColor.opacity(0.15) : Color(.tertiarySystemFill))
+                                .foregroundStyle(selectedEffect == effect ? accentColor : .secondary)
+                                .clipShape(Circle())
+
+                            Text(effect.rawValue)
+                                .font(.system(size: 9))
+                                .foregroundStyle(selectedEffect == effect ? accentColor : .secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(.ultraThinMaterial)
+        .clipShape(.rect(cornerRadius: 20))
+        .padding(.horizontal, 12)
+    }
+
     private var chatOverlay: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Chat")
                     .font(.subheadline.bold())
+
+                if unreadChatCount > 0 {
+                    Text("\(unreadChatCount)")
+                        .font(.system(size: 9).bold())
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(.red)
+                        .clipShape(Circle())
+                }
+
                 Spacer()
                 Button {
                     withAnimation(.spring(duration: 0.3)) {
@@ -239,45 +367,57 @@ struct VoiceChatView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(chatMessages) { msg in
-                        HStack(alignment: .top, spacing: 8) {
-                            if !msg.isCurrentUser {
-                                Text(msg.senderEmoji)
-                                    .font(.caption)
-                                    .frame(width: 24, height: 24)
-                                    .background(Color(.tertiarySystemFill))
-                                    .clipShape(Circle())
-                            }
-
-                            VStack(alignment: msg.isCurrentUser ? .trailing : .leading, spacing: 2) {
-                                if !msg.isCurrentUser {
-                                    Text(msg.senderName)
-                                        .font(.system(size: 10).bold())
-                                        .foregroundStyle(.secondary)
-                                }
+                        if msg.isSystem {
+                            HStack(spacing: 6) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 9))
                                 Text(msg.text)
-                                    .font(.caption)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(msg.isCurrentUser ? accentColor : Color(.tertiarySystemFill))
-                                    .foregroundStyle(msg.isCurrentUser ? .white : .primary)
-                                    .clipShape(.rect(cornerRadius: 12))
+                                    .font(.system(size: 10))
                             }
-                            .frame(maxWidth: .infinity, alignment: msg.isCurrentUser ? .trailing : .leading)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 2)
+                        } else {
+                            HStack(alignment: .top, spacing: 8) {
+                                if !msg.isCurrentUser {
+                                    Text(msg.senderEmoji)
+                                        .font(.caption)
+                                        .frame(width: 24, height: 24)
+                                        .background(Color(.tertiarySystemFill))
+                                        .clipShape(Circle())
+                                }
 
-                            if msg.isCurrentUser {
-                                Text("🎓")
-                                    .font(.caption)
-                                    .frame(width: 24, height: 24)
-                                    .background(accentColor.opacity(0.15))
-                                    .clipShape(Circle())
+                                VStack(alignment: msg.isCurrentUser ? .trailing : .leading, spacing: 2) {
+                                    if !msg.isCurrentUser {
+                                        Text(msg.senderName)
+                                            .font(.system(size: 10).bold())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(msg.text)
+                                        .font(.caption)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(msg.isCurrentUser ? accentColor : Color(.tertiarySystemFill))
+                                        .foregroundStyle(msg.isCurrentUser ? .white : .primary)
+                                        .clipShape(.rect(cornerRadius: 12))
+                                }
+                                .frame(maxWidth: .infinity, alignment: msg.isCurrentUser ? .trailing : .leading)
+
+                                if msg.isCurrentUser {
+                                    Text("🎓")
+                                        .font(.caption)
+                                        .frame(width: 24, height: 24)
+                                        .background(accentColor.opacity(0.15))
+                                        .clipShape(Circle())
+                                }
                             }
+                            .padding(.horizontal, 12)
                         }
-                        .padding(.horizontal, 12)
                     }
                 }
                 .padding(.vertical, 8)
             }
-            .frame(height: 160)
+            .frame(height: 180)
+            .defaultScrollAnchor(.bottom)
 
             Divider()
 
@@ -308,75 +448,114 @@ struct VoiceChatView: View {
     }
 
     private var controlBar: some View {
-        HStack(spacing: 16) {
-            VoiceControlButton(
-                icon: isMuted ? "mic.slash.fill" : "mic.fill",
-                label: isMuted ? "Unmute" : "Mute",
-                isActive: isMuted,
-                activeColor: .red
-            ) {
-                isMuted.toggle()
-                if let idx = participants.firstIndex(where: \.isCurrentUser) {
-                    participants[idx].isMuted = isMuted
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                VoiceControlButton(
+                    icon: isMuted ? "mic.slash.fill" : "mic.fill",
+                    label: isMuted ? "Unmute" : "Mute",
+                    isActive: isMuted,
+                    activeColor: .red
+                ) {
+                    isMuted.toggle()
+                    if let idx = participants.firstIndex(where: \.isCurrentUser) {
+                        participants[idx].isMuted = isMuted
+                    }
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: isMuted)
+
+                VoiceControlButton(
+                    icon: isSpeakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                    label: isSpeakerOn ? "Speaker" : "Earpiece",
+                    isActive: false,
+                    activeColor: accentColor
+                ) {
+                    isSpeakerOn.toggle()
+                }
+                .sensoryFeedback(.selection, trigger: isSpeakerOn)
+
+                VoiceControlButton(
+                    icon: isHandRaised ? "hand.raised.fill" : "hand.raised",
+                    label: isHandRaised ? "Lower" : "Raise",
+                    isActive: isHandRaised,
+                    activeColor: .yellow
+                ) {
+                    isHandRaised.toggle()
+                    if let idx = participants.firstIndex(where: \.isCurrentUser) {
+                        participants[idx].isHandRaised = isHandRaised
+                    }
+                }
+                .sensoryFeedback(.impact(weight: .medium), trigger: isHandRaised)
+
+                VoiceControlButton(
+                    icon: "sparkles",
+                    label: "Effects",
+                    isActive: showEffects || selectedEffect != .none,
+                    activeColor: .purple
+                ) {
+                    withAnimation(.spring(duration: 0.3)) {
+                        showEffects.toggle()
+                        if showEffects { showChat = false }
+                    }
+                }
+
+                VoiceControlButton(
+                    icon: "bubble.left.fill",
+                    label: "Chat",
+                    isActive: showChat,
+                    activeColor: accentColor,
+                    badge: showChat ? 0 : unreadChatCount
+                ) {
+                    withAnimation(.spring(duration: 0.3)) {
+                        showChat.toggle()
+                        if showChat {
+                            showEffects = false
+                            unreadChatCount = 0
+                        }
+                    }
                 }
             }
-            .sensoryFeedback(.impact(weight: .light), trigger: isMuted)
 
-            VoiceControlButton(
-                icon: isSpeakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                label: isSpeakerOn ? "Speaker" : "Earpiece",
-                isActive: false,
-                activeColor: accentColor
-            ) {
-                isSpeakerOn.toggle()
-            }
-            .sensoryFeedback(.selection, trigger: isSpeakerOn)
-
-            VoiceControlButton(
-                icon: isHandRaised ? "hand.raised.fill" : "hand.raised",
-                label: isHandRaised ? "Lower" : "Raise",
-                isActive: isHandRaised,
-                activeColor: .yellow
-            ) {
-                isHandRaised.toggle()
-                if let idx = participants.firstIndex(where: \.isCurrentUser) {
-                    participants[idx].isHandRaised = isHandRaised
+            HStack(spacing: 20) {
+                Button {
+                    withAnimation(.spring(duration: 0.3)) {
+                        isScreenSharing.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isScreenSharing ? "rectangle.inset.filled.and.person.filled" : "rectangle.on.rectangle")
+                            .font(.caption)
+                        Text(isScreenSharing ? "Stop Sharing" : "Share Screen")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(isScreenSharing ? .green : .secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(isScreenSharing ? Color.green.opacity(0.12) : Color(.tertiarySystemFill))
+                    .clipShape(Capsule())
                 }
-            }
-            .sensoryFeedback(.impact(weight: .medium), trigger: isHandRaised)
 
-            VoiceControlButton(
-                icon: "bubble.left.fill",
-                label: "Chat",
-                isActive: showChat,
-                activeColor: accentColor,
-                badge: chatMessages.isEmpty ? 0 : chatMessages.filter { !$0.isCurrentUser }.count
-            ) {
-                withAnimation(.spring(duration: 0.3)) {
-                    showChat.toggle()
-                }
-            }
+                Spacer()
 
-            Button {
-                cleanup()
-                dismiss()
-            } label: {
-                VStack(spacing: 5) {
-                    Image(systemName: "phone.down.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .frame(width: 52, height: 52)
-                        .background(.red.gradient)
-                        .clipShape(Circle())
-                        .shadow(color: .red.opacity(0.3), radius: 8, y: 4)
-                    Text("Leave")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                Button {
+                    showLeaveConfirmation = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "phone.down.fill")
+                            .font(.caption)
+                        Text("Leave")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(.red.gradient)
+                    .clipShape(Capsule())
+                    .shadow(color: .red.opacity(0.25), radius: 8, y: 4)
                 }
+                .sensoryFeedback(.impact(weight: .heavy), trigger: showLeaveConfirmation)
             }
-            .sensoryFeedback(.impact(weight: .heavy), trigger: false)
+            .padding(.horizontal, 16)
         }
-        .padding(.horizontal, 16)
     }
 
     private func simulateConnection() {
@@ -385,6 +564,10 @@ struct VoiceChatView: View {
             withAnimation(.spring(duration: 0.4)) {
                 connectionState = .connected
             }
+
+            try? await Task.sleep(for: .seconds(2))
+            let systemMsg = VoiceChatMessage(senderName: "System", senderEmoji: "📢", text: "\(participants.filter { !$0.isCurrentUser }.first?.name ?? "Someone") joined the call", isSystem: true)
+            chatMessages.append(systemMsg)
         }
     }
 
@@ -392,8 +575,8 @@ struct VoiceChatView: View {
         let others = participants.filter { !$0.isCurrentUser }
         guard let first = others.first else { return }
         chatMessages = [
-            VoiceChatMessage(senderName: first.name, senderEmoji: first.avatarEmoji, text: "Hey! Ready to study? 📚"),
             VoiceChatMessage(senderName: "System", senderEmoji: "📢", text: "Voice chat started", isSystem: true),
+            VoiceChatMessage(senderName: first.name, senderEmoji: first.avatarEmoji, text: "Hey! Ready to study? 📚"),
         ]
     }
 
@@ -407,8 +590,23 @@ struct VoiceChatView: View {
             try? await Task.sleep(for: .seconds(Double.random(in: 1.5...3.0)))
             let others = participants.filter { !$0.isCurrentUser }
             guard let responder = others.randomElement() else { return }
-            let replies = ["Got it! 👍", "Nice!", "Sounds good 📚", "Let's do it 💪", "Okay!", "🔥", "Agree!"]
-            chatMessages.append(VoiceChatMessage(senderName: responder.name, senderEmoji: responder.avatarEmoji, text: replies.randomElement() ?? "👍"))
+
+            let lastMsg = trimmed.lowercased()
+            let replies: [String]
+            if lastMsg.contains("help") || lastMsg.contains("question") {
+                replies = ["Sure, what's up? 🤔", "I can help!", "Ask away!", "Let me think... 🧠"]
+            } else if lastMsg.contains("break") || lastMsg.contains("pause") {
+                replies = ["Good idea! ☕", "5 min break?", "I need one too 😅", "Let's recharge! 🔋"]
+            } else {
+                replies = ["Got it! 👍", "Nice!", "Sounds good 📚", "Let's do it 💪", "Okay!", "🔥", "Agree!", "Great point!"]
+            }
+
+            let reply = VoiceChatMessage(senderName: responder.name, senderEmoji: responder.avatarEmoji, text: replies.randomElement() ?? "👍")
+            chatMessages.append(reply)
+
+            if !showChat {
+                unreadChatCount += 1
+            }
         }
     }
 
@@ -486,9 +684,10 @@ private struct VoiceControlButton: View {
                     Image(systemName: icon)
                         .font(.body.weight(.medium))
                         .foregroundStyle(isActive ? activeColor : .primary)
-                        .frame(width: 52, height: 52)
+                        .frame(width: 48, height: 48)
                         .background(isActive ? activeColor.opacity(0.12) : Color(.tertiarySystemFill))
                         .clipShape(Circle())
+                        .contentTransition(.symbolEffect(.replace))
 
                     if badge > 0 {
                         Text("\(badge)")
@@ -631,63 +830,67 @@ private struct ParticipantsListSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(participants) { p in
-                    HStack(spacing: 14) {
-                        Text(p.avatarEmoji)
-                            .font(.title3)
-                            .frame(width: 40, height: 40)
-                            .background(p.isSpeaking ? accentColor.opacity(0.12) : Color(.tertiarySystemFill))
-                            .clipShape(Circle())
+                Section {
+                    ForEach(participants) { p in
+                        HStack(spacing: 14) {
+                            Text(p.avatarEmoji)
+                                .font(.title3)
+                                .frame(width: 40, height: 40)
+                                .background(p.isSpeaking ? accentColor.opacity(0.12) : Color(.tertiarySystemFill))
+                                .clipShape(Circle())
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(p.isCurrentUser ? "You" : p.name)
-                                    .font(.subheadline.bold())
-                                if p.isCurrentUser {
-                                    Text("(You)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(p.isCurrentUser ? "You" : p.name)
+                                        .font(.subheadline.bold())
+                                    if p.isCurrentUser {
+                                        Text("(You)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    if p.isSpeaking && !p.isMuted {
+                                        HStack(spacing: 3) {
+                                            Circle().fill(.green).frame(width: 5, height: 5)
+                                            Text("Speaking")
+                                                .font(.caption)
+                                                .foregroundStyle(.green)
+                                        }
+                                    } else if p.isMuted {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "mic.slash.fill")
+                                                .font(.system(size: 9))
+                                            Text("Muted")
+                                                .font(.caption)
+                                        }
+                                        .foregroundStyle(.red)
+                                    } else {
+                                        Text("Listening")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    if p.isHandRaised {
+                                        Text("✋ Hand Raised")
+                                            .font(.caption)
+                                            .foregroundStyle(.yellow)
+                                    }
                                 }
                             }
-                            HStack(spacing: 8) {
-                                if p.isSpeaking && !p.isMuted {
-                                    HStack(spacing: 3) {
-                                        Circle().fill(.green).frame(width: 5, height: 5)
-                                        Text("Speaking")
-                                            .font(.caption)
-                                            .foregroundStyle(.green)
-                                    }
-                                } else if p.isMuted {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "mic.slash.fill")
-                                            .font(.system(size: 9))
-                                        Text("Muted")
-                                            .font(.caption)
-                                    }
-                                    .foregroundStyle(.red)
-                                } else {
-                                    Text("Listening")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
 
-                                if p.isHandRaised {
-                                    Text("✋ Hand Raised")
-                                        .font(.caption)
-                                        .foregroundStyle(.yellow)
-                                }
+                            Spacer()
+
+                            if p.isSpeaking && !p.isMuted {
+                                Image(systemName: "waveform")
+                                    .font(.caption)
+                                    .foregroundStyle(accentColor)
+                                    .symbolEffect(.variableColor.iterative)
                             }
-                        }
-
-                        Spacer()
-
-                        if p.isSpeaking && !p.isMuted {
-                            Image(systemName: "waveform")
-                                .font(.caption)
-                                .foregroundStyle(accentColor)
-                                .symbolEffect(.variableColor.iterative)
                         }
                     }
+                } header: {
+                    Text("\(participants.count) Participants")
                 }
             }
             .navigationTitle("Participants")

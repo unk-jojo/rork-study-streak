@@ -12,6 +12,8 @@ struct DirectChatView: View {
     @State private var showTypingIndicator: Bool = false
     @State private var typingTimer: Task<Void, Never>?
     @State private var replyingTo: DirectMessage?
+    @State private var editingMessage: DirectMessage?
+    @State private var showEmojiPicker: Bool = false
     @FocusState private var isInputFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -31,14 +33,21 @@ struct DirectChatView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
-                    LazyVStack(spacing: 6) {
+                    LazyVStack(spacing: 2) {
                         dateDivider
-                        ForEach(messages) { message in
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            let showSender = shouldShowSender(at: index)
+                            let showTime = shouldShowTimestamp(at: index)
+
+                            if showTime && index > 0 {
+                                timeSeparator(for: message.timestamp)
+                            }
+
                             DirectMessageBubble(
                                 message: message,
                                 accentColor: accentColor,
                                 reactionEmojis: reactionEmojis,
-                                allMessages: messages,
+                                showAvatar: showSender,
                                 onReact: { emoji in
                                     reactToMessage(message, emoji: emoji)
                                 },
@@ -47,7 +56,17 @@ struct DirectChatView: View {
                                         replyingTo = message
                                     }
                                     isInputFocused = true
-                                }
+                                },
+                                onDelete: message.isCurrentUser ? {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        messages.removeAll { $0.id == message.id }
+                                    }
+                                } : nil,
+                                onEdit: message.isCurrentUser ? {
+                                    editingMessage = message
+                                    messageText = message.text
+                                    isInputFocused = true
+                                } : nil
                             )
                         }
 
@@ -59,27 +78,24 @@ struct DirectChatView: View {
                                     .background(Color(.tertiarySystemFill))
                                     .clipShape(Circle())
 
-                                HStack(spacing: 3) {
-                                    ForEach(0..<3, id: \.self) { _ in
-                                        Circle()
-                                            .fill(Color(.tertiaryLabel))
-                                            .frame(width: 5, height: 5)
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color(.secondarySystemGroupedBackground))
-                                .clipShape(.rect(cornerRadius: 14))
+                                DirectTypingDots()
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color(.secondarySystemGroupedBackground))
+                                    .clipShape(.rect(cornerRadius: 14))
 
                                 Spacer()
                             }
                             .padding(.horizontal, 16)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
+
+                        Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(.vertical, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
 
                 Divider()
 
@@ -109,6 +125,10 @@ struct DirectChatView: View {
                         replyBanner(reply)
                     }
 
+                    if let editing = editingMessage {
+                        editBanner(editing)
+                    }
+
                     inputBar
                 }
                 .background(Color(.systemBackground))
@@ -136,7 +156,7 @@ struct DirectChatView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.green)
                         } else {
-                            Text("Offline")
+                            Text("Last seen recently")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }
@@ -157,7 +177,7 @@ struct DirectChatView: View {
                                 .font(.body)
                         }
                         Button {} label: {
-                            Image(systemName: "ellipsis")
+                            Image(systemName: "video.fill")
                                 .font(.body)
                         }
                     }
@@ -169,13 +189,29 @@ struct DirectChatView: View {
         }
     }
 
+    private func shouldShowSender(at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let current = messages[index]
+        let previous = messages[index - 1]
+        if current.isCurrentUser != previous.isCurrentUser { return true }
+        if current.timestamp.timeIntervalSince(previous.timestamp) > 60 { return true }
+        return false
+    }
+
+    private func shouldShowTimestamp(at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let current = messages[index]
+        let previous = messages[index - 1]
+        return current.timestamp.timeIntervalSince(previous.timestamp) > 600
+    }
+
     private var dateDivider: some View {
         HStack {
             Rectangle()
                 .fill(Color(.separator).opacity(0.5))
                 .frame(height: 0.5)
             Text("Today")
-                .font(.caption2)
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 8)
             Rectangle()
@@ -184,6 +220,13 @@ struct DirectChatView: View {
         }
         .padding(.horizontal, 40)
         .padding(.bottom, 8)
+    }
+
+    private func timeSeparator(for date: Date) -> some View {
+        Text(date, format: .dateTime.hour().minute())
+            .font(.caption2)
+            .foregroundStyle(.quaternary)
+            .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -218,13 +261,58 @@ struct DirectChatView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(accentColor.opacity(0.04))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    @ViewBuilder
+    private func editBanner(_ message: DirectMessage) -> some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(.orange)
+                .frame(width: 3, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Editing message")
+                    .font(.system(size: 10).bold())
+                    .foregroundStyle(.orange)
+                Text(message.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                withAnimation(.spring(duration: 0.2)) {
+                    editingMessage = nil
+                    messageText = ""
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.orange.opacity(0.04))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var inputBar: some View {
         HStack(spacing: 8) {
-            TextField("Message \(recipientName.components(separatedBy: " ").first ?? recipientName)...", text: $messageText)
+            Button {
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+
+            TextField("Message \(recipientName.components(separatedBy: " ").first ?? recipientName)...", text: $messageText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
+                .lineLimit(1...5)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Color(.tertiarySystemFill))
@@ -232,15 +320,25 @@ struct DirectChatView: View {
                 .focused($isInputFocused)
 
             Button {
-                let trimmed = messageText.trimmingCharacters(in: .whitespaces)
+                let trimmed = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
-                sendMessage(trimmed)
+
+                if let editing = editingMessage {
+                    if let idx = messages.firstIndex(where: { $0.id == editing.id }) {
+                        messages[idx].text = trimmed
+                        messages[idx].isEdited = true
+                    }
+                    editingMessage = nil
+                } else {
+                    sendMessage(trimmed)
+                }
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
+                Image(systemName: editingMessage != nil ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                     .font(.title2)
-                    .foregroundStyle(messageText.trimmingCharacters(in: .whitespaces).isEmpty ? Color(.tertiaryLabel) : accentColor)
+                    .foregroundStyle(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(.tertiaryLabel) : accentColor)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            .disabled(messageText.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -280,18 +378,38 @@ struct DirectChatView: View {
             }
             try? await Task.sleep(for: .seconds(0.3))
             if !Task.isCancelled {
-                let replies = [
-                    "Nice! Let's keep going 📚",
-                    "Sounds good! 👍",
-                    "I'm almost done with my homework",
-                    "Want to study together later?",
-                    "Great progress! 🔥",
-                    "Can you help me with chapter 5?",
-                    "Let's crush it this week 💪",
-                    "Taking a quick break ☕",
-                    "Just finished a 30-min session!",
-                    "That's awesome! Keep it up 🎯",
-                ]
+                let lastMsg = messages.last(where: \.isCurrentUser)?.text.lowercased() ?? ""
+
+                let replies: [String]
+                if lastMsg.contains("help") || lastMsg.contains("stuck") {
+                    replies = [
+                        "What do you need help with? 🤔",
+                        "I'm here! Send me the details",
+                        "Let's figure it out together!",
+                        "Have you checked the textbook?",
+                    ]
+                } else if lastMsg.contains("study") || lastMsg.contains("homework") {
+                    replies = [
+                        "I'm studying too! Let's keep going 📚",
+                        "What subject are you working on?",
+                        "Nice! How far along are you?",
+                        "We can do a study session together if you want",
+                    ]
+                } else {
+                    replies = [
+                        "Nice! Let's keep going 📚",
+                        "Sounds good! 👍",
+                        "I'm almost done with my homework",
+                        "Want to study together later?",
+                        "Great progress! 🔥",
+                        "Can you help me with chapter 5?",
+                        "Let's crush it this week 💪",
+                        "Taking a quick break ☕",
+                        "Just finished a 30-min session!",
+                        "That's awesome! Keep it up 🎯",
+                    ]
+                }
+
                 let reply = DirectMessage(
                     senderName: recipientName,
                     senderEmoji: recipientEmoji,
@@ -300,6 +418,13 @@ struct DirectChatView: View {
                 )
                 withAnimation(.spring(duration: 0.25)) {
                     messages.append(reply)
+                }
+
+                if Bool.random() {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    if !Task.isCancelled, let lastIdx = messages.indices.last {
+                        messages[lastIdx].reactions.append(ChatReaction(emoji: ["👍", "❤️", "🔥"].randomElement()!, count: 1))
+                    }
                 }
             }
         }
@@ -313,6 +438,7 @@ struct DirectChatView: View {
             DirectMessage(senderName: recipientName, senderEmoji: recipientEmoji, text: "Same here. Let's motivate each other!", isCurrentUser: false, timestamp: Date().addingTimeInterval(-3400), reactions: [ChatReaction(emoji: "🔥", count: 1)]),
             DirectMessage(text: "Let's do it! 💪", isCurrentUser: true, timestamp: Date().addingTimeInterval(-3300)),
             DirectMessage(senderName: recipientName, senderEmoji: recipientEmoji, text: "I just finished my math homework. \(firstName) reporting for duty! 🫡", isCurrentUser: false, timestamp: Date().addingTimeInterval(-1800)),
+            DirectMessage(senderName: recipientName, senderEmoji: recipientEmoji, text: "How's your progress going?", isCurrentUser: false, timestamp: Date().addingTimeInterval(-1700)),
         ]
     }
 }
@@ -328,6 +454,8 @@ struct DirectMessage: Identifiable {
     var replyToId: UUID?
     var replyToText: String?
     var isRead: Bool = true
+    var isEdited: Bool = false
+    var isDelivered: Bool = true
 }
 
 struct ChatReaction: Identifiable {
@@ -336,25 +464,58 @@ struct ChatReaction: Identifiable {
     var count: Int
 }
 
+private struct DirectTypingDots: View {
+    @State private var phase: Int = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Color(.tertiaryLabel))
+                    .frame(width: 5, height: 5)
+                    .offset(y: phase == i ? -3 : 0)
+            }
+        }
+        .onAppear {
+            Task {
+                while !Task.isCancelled {
+                    for i in 0..<3 {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            phase = i
+                        }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct DirectMessageBubble: View {
     let message: DirectMessage
     let accentColor: Color
     let reactionEmojis: [String]
-    let allMessages: [DirectMessage]
+    let showAvatar: Bool
     let onReact: (String) -> Void
     let onReply: () -> Void
-    @State private var showReactions: Bool = false
+    let onDelete: (() -> Void)?
+    let onEdit: (() -> Void)?
+    @State private var appeared: Bool = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             if !message.isCurrentUser {
-                Text(message.senderEmoji)
-                    .font(.caption)
-                    .frame(width: 28, height: 28)
-                    .background(Color(.tertiarySystemFill))
-                    .clipShape(Circle())
+                if showAvatar {
+                    Text(message.senderEmoji)
+                        .font(.caption)
+                        .frame(width: 28, height: 28)
+                        .background(Color(.tertiarySystemFill))
+                        .clipShape(Circle())
+                } else {
+                    Color.clear.frame(width: 28)
+                }
             } else {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
             }
 
             VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 3) {
@@ -374,34 +535,65 @@ private struct DirectMessageBubble: View {
                     .clipShape(.rect(cornerRadius: 8))
                 }
 
-                Text(message.text)
-                    .font(.subheadline)
-                    .foregroundStyle(message.isCurrentUser ? .white : .primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        message.isCurrentUser
-                            ? AnyShapeStyle(accentColor.gradient)
-                            : AnyShapeStyle(Color(.secondarySystemGroupedBackground))
-                    )
-                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
-                    .contextMenu {
-                        Button { onReply() } label: {
-                            Label("Reply", systemImage: "arrowshape.turn.up.left")
+                VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 2) {
+                    Text(message.text)
+                        .font(.subheadline)
+                        .foregroundStyle(message.isCurrentUser ? .white : .primary)
+
+                    HStack(spacing: 4) {
+                        if message.isEdited {
+                            Text("edited")
+                                .font(.system(size: 8))
+                                .foregroundStyle(message.isCurrentUser ? Color.white.opacity(0.5) : Color(.quaternaryLabel))
                         }
-                        Menu {
-                            ForEach(reactionEmojis, id: \.self) { emoji in
-                                Button(emoji) { onReact(emoji) }
-                            }
-                        } label: {
-                            Label("React", systemImage: "face.smiling")
-                        }
-                        Button {
-                            UIPasteboard.general.string = message.text
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+
+                        Text(message.timestamp, format: .dateTime.hour().minute())
+                            .font(.system(size: 9))
+                            .foregroundStyle(message.isCurrentUser ? Color.white.opacity(0.6) : Color(.quaternaryLabel))
+
+                        if message.isCurrentUser {
+                            Image(systemName: message.isRead ? "checkmark.circle.fill" : (message.isDelivered ? "checkmark" : "clock"))
+                                .font(.system(size: 8))
+                                .foregroundStyle(message.isRead ? accentColor.opacity(0.8) : .white.opacity(0.5))
                         }
                     }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    message.isCurrentUser
+                        ? AnyShapeStyle(accentColor.gradient)
+                        : AnyShapeStyle(Color(.secondarySystemGroupedBackground))
+                )
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .contextMenu {
+                    Button { onReply() } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    }
+                    Menu {
+                        ForEach(reactionEmojis, id: \.self) { emoji in
+                            Button(emoji) { onReact(emoji) }
+                        }
+                    } label: {
+                        Label("React", systemImage: "face.smiling")
+                    }
+                    Button {
+                        UIPasteboard.general.string = message.text
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    if let onEdit {
+                        Button { onEdit() } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                    }
+                    if let onDelete {
+                        Divider()
+                        Button(role: .destructive) { onDelete() } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
 
                 if !message.reactions.isEmpty {
                     HStack(spacing: 3) {
@@ -426,30 +618,29 @@ private struct DirectMessageBubble: View {
                         }
                     }
                 }
-
-                HStack(spacing: 4) {
-                    Text(message.timestamp, style: .time)
-                        .font(.system(size: 9))
-                        .foregroundStyle(.quaternary)
-
-                    if message.isCurrentUser && message.isRead {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 7).bold())
-                            .foregroundStyle(accentColor.opacity(0.5))
-                    }
-                }
             }
 
             if message.isCurrentUser {
-                Text("🎓")
-                    .font(.caption)
-                    .frame(width: 28, height: 28)
-                    .background(accentColor.opacity(0.12))
-                    .clipShape(Circle())
+                if showAvatar {
+                    Text("🎓")
+                        .font(.caption)
+                        .frame(width: 28, height: 28)
+                        .background(accentColor.opacity(0.12))
+                        .clipShape(Circle())
+                } else {
+                    Color.clear.frame(width: 28)
+                }
             } else {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
             }
         }
         .padding(.horizontal, 12)
+        .padding(.vertical, showAvatar ? 2 : 0)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.spring(duration: 0.2)) {
+                appeared = true
+            }
+        }
     }
 }

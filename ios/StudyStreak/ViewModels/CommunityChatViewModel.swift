@@ -64,6 +64,21 @@ class CommunityChatViewModel {
         simulateReply(channelId: channelId)
     }
 
+    func deleteMessage(channelId: UUID, messageId: UUID) {
+        guard let cIdx = channels.firstIndex(where: { $0.id == channelId }),
+              let mIdx = channels[cIdx].messages.firstIndex(where: { $0.id == messageId }) else { return }
+        channels[cIdx].messages.remove(at: mIdx)
+        saveChannels()
+    }
+
+    func editMessage(channelId: UUID, messageId: UUID, newText: String) {
+        guard let cIdx = channels.firstIndex(where: { $0.id == channelId }),
+              let mIdx = channels[cIdx].messages.firstIndex(where: { $0.id == messageId }) else { return }
+        channels[cIdx].messages[mIdx].text = newText
+        channels[cIdx].messages[mIdx].isEdited = true
+        saveChannels()
+    }
+
     func toggleReaction(channelId: UUID, messageId: UUID, emoji: String) {
         guard let cIdx = channels.firstIndex(where: { $0.id == channelId }),
               let mIdx = channels[cIdx].messages.firstIndex(where: { $0.id == messageId }) else { return }
@@ -88,6 +103,13 @@ class CommunityChatViewModel {
         saveChannels()
     }
 
+    func toggleMessagePin(channelId: UUID, messageId: UUID) {
+        guard let cIdx = channels.firstIndex(where: { $0.id == channelId }),
+              let mIdx = channels[cIdx].messages.firstIndex(where: { $0.id == messageId }) else { return }
+        channels[cIdx].messages[mIdx].isPinned.toggle()
+        saveChannels()
+    }
+
     private func simulateReply(channelId: UUID) {
         Task {
             try? await Task.sleep(for: .seconds(Double.random(in: 1.5...4.0)))
@@ -106,23 +128,52 @@ class CommunityChatViewModel {
                 ("Sophia D.", "🎭", "🔥"),
             ]
 
-            let replies = [
-                "That's a great point! 👏",
-                "Anyone else studying for midterms?",
-                "Just finished a 2-hour session 💪",
-                "Can someone explain this concept?",
-                "I found a really good resource for this",
-                "Good luck everyone! We got this 🔥",
-                "Who wants to form a study group?",
-                "This is so helpful, thanks!",
-                "I'm struggling with this too 😅",
-                "Let's do a group study session tonight!",
-                "Has anyone taken this course before?",
-                "Pro tip: use active recall for studying",
-                "The exam is next week, stay focused! 📖",
-                "Thanks for sharing! Really helpful 🙏",
-                "I just hit a 14-day study streak!",
-            ]
+            let lastUserMsg = channels[index].messages.last(where: \.isCurrentUser)?.text.lowercased() ?? ""
+
+            let replies: [String]
+            if lastUserMsg.contains("help") || lastUserMsg.contains("stuck") {
+                replies = [
+                    "What topic do you need help with? 🤔",
+                    "I can help! Send me the details",
+                    "Check out the pinned resources, they're super helpful!",
+                    "I had the same issue — here's what worked for me...",
+                    "Let's work through it together 💪",
+                ]
+            } else if lastUserMsg.contains("exam") || lastUserMsg.contains("test") {
+                replies = [
+                    "Good luck! You've got this! 🍀",
+                    "Make sure to get enough sleep before the exam 😴",
+                    "Practice problems are key — do as many as you can",
+                    "I'm studying for the same one! Study group tonight?",
+                    "Remember: deep breathing before the test helps a lot 🧘",
+                ]
+            } else if lastUserMsg.contains("study") || lastUserMsg.contains("studying") {
+                replies = [
+                    "What are you working on? 📚",
+                    "Nice! How many hours have you put in today?",
+                    "Pomodoro technique is a game changer!",
+                    "Let's race — who can study longer today? 🏁",
+                    "Keep it up! Consistency is everything 🔑",
+                ]
+            } else {
+                replies = [
+                    "That's a great point! 👏",
+                    "Anyone else studying for midterms?",
+                    "Just finished a 2-hour session 💪",
+                    "Can someone explain this concept?",
+                    "I found a really good resource for this",
+                    "Good luck everyone! We got this 🔥",
+                    "Who wants to form a study group?",
+                    "This is so helpful, thanks!",
+                    "I'm struggling with this too 😅",
+                    "Let's do a group study session tonight!",
+                    "Has anyone taken this course before?",
+                    "Pro tip: use active recall for studying",
+                    "The exam is next week, stay focused! 📖",
+                    "Thanks for sharing! Really helpful 🙏",
+                    "I just hit a 14-day study streak!",
+                ]
+            }
 
             let bot = bots.randomElement()!
             let reply = CommunityMessage(

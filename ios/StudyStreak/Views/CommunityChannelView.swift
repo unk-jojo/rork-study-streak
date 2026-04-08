@@ -7,6 +7,9 @@ struct CommunityChannelView: View {
     @State private var replyingTo: CommunityMessage?
     @State private var showTypingIndicator: Bool = false
     @State private var typingTimer: Task<Void, Never>?
+    @State private var editingMessage: CommunityMessage?
+    @State private var scrollPosition: String?
+    @State private var showScrollToBottom: Bool = false
     @FocusState private var isInputFocused: Bool
 
     private let quickMessages = ["👋 Hey!", "📚 Studying now", "💪 Let's go!", "🤔 Need help", "☕ Break time", "🎯 On track!", "✅ Done!", "🙏 Thanks!"]
@@ -20,57 +23,85 @@ struct CommunityChannelView: View {
         Color.fromName(channel.colorName)
     }
 
+    private var pinnedMessages: [CommunityMessage] {
+        currentChannel.messages.filter(\.isPinned)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             channelInfoBar
 
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(currentChannel.messages) { message in
-                        CommunityBubble(
-                            message: message,
-                            accentColor: accentColor,
-                            reactionEmojis: reactionEmojis,
-                            onReact: { emoji in
-                                viewModel.toggleReaction(channelId: channel.id, messageId: message.id, emoji: emoji)
-                            },
-                            onReply: {
-                                withAnimation(.spring(duration: 0.25)) {
-                                    replyingTo = message
-                                }
-                                isInputFocused = true
+            if !pinnedMessages.isEmpty {
+                pinnedMessagesBanner
+            }
+
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(currentChannel.messages.enumerated()), id: \.element.id) { index, message in
+                            let showSender = shouldShowSender(at: index)
+                            let showTimestamp = shouldShowTimestamp(at: index)
+
+                            if showTimestamp {
+                                timestampDivider(for: message.timestamp)
                             }
-                        )
-                    }
 
-                    if showTypingIndicator {
-                        HStack(spacing: 8) {
-                            HStack(spacing: 3) {
-                                ForEach(0..<3, id: \.self) { i in
-                                    Circle()
-                                        .fill(Color(.tertiaryLabel))
-                                        .frame(width: 5, height: 5)
-                                        .offset(y: i == 1 ? -3 : 0)
+                            CommunityBubble(
+                                message: message,
+                                accentColor: accentColor,
+                                reactionEmojis: reactionEmojis,
+                                showSenderInfo: showSender,
+                                onReact: { emoji in
+                                    viewModel.toggleReaction(channelId: channel.id, messageId: message.id, emoji: emoji)
+                                },
+                                onReply: {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        replyingTo = message
+                                    }
+                                    isInputFocused = true
+                                },
+                                onDelete: message.isCurrentUser ? {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        viewModel.deleteMessage(channelId: channel.id, messageId: message.id)
+                                    }
+                                } : nil,
+                                onEdit: message.isCurrentUser ? {
+                                    editingMessage = message
+                                    messageText = message.text
+                                    isInputFocused = true
+                                } : nil,
+                                onPin: {
+                                    viewModel.toggleMessagePin(channelId: channel.id, messageId: message.id)
                                 }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color(.secondarySystemGroupedBackground))
-                            .clipShape(.rect(cornerRadius: 14))
-
-                            Text("Someone is typing...")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-
-                            Spacer()
+                            )
+                            .id(message.id.uuidString)
                         }
-                        .padding(.horizontal)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+                        if showTypingIndicator {
+                            typingIndicatorView
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("bottom")
+                    }
+                    .padding(.vertical, 12)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: currentChannel.messages.count) { _, _ in
+                    withAnimation(.spring(duration: 0.3)) {
+                        scrollPosition = "bottom"
                     }
                 }
-                .padding(.vertical, 12)
+
+                if showScrollToBottom {
+                    scrollToBottomButton
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 8)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
 
             Divider()
 
@@ -78,6 +109,10 @@ struct CommunityChannelView: View {
 
             if let reply = replyingTo {
                 replyBanner(reply)
+            }
+
+            if let editing = editingMessage {
+                editBanner(editing)
             }
 
             chatInputBar
@@ -96,6 +131,20 @@ struct CommunityChannelView: View {
                             systemImage: currentChannel.isPinned ? "pin.slash.fill" : "pin.fill"
                         )
                     }
+
+                    if !pinnedMessages.isEmpty {
+                        Button {
+                        } label: {
+                            Label("\(pinnedMessages.count) Pinned Messages", systemImage: "pin.fill")
+                        }
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                    } label: {
+                        Label("Mute Channel", systemImage: "bell.slash.fill")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -104,6 +153,41 @@ struct CommunityChannelView: View {
         .onAppear {
             viewModel.markAsRead(channelId: channel.id)
         }
+    }
+
+    private func shouldShowSender(at index: Int) -> Bool {
+        let messages = currentChannel.messages
+        guard index > 0 else { return true }
+        let current = messages[index]
+        let previous = messages[index - 1]
+        if current.senderName != previous.senderName { return true }
+        if current.timestamp.timeIntervalSince(previous.timestamp) > 120 { return true }
+        return false
+    }
+
+    private func shouldShowTimestamp(at index: Int) -> Bool {
+        let messages = currentChannel.messages
+        guard index > 0 else { return true }
+        let current = messages[index]
+        let previous = messages[index - 1]
+        return !Calendar.current.isDate(current.timestamp, inSameDayAs: previous.timestamp)
+            || current.timestamp.timeIntervalSince(previous.timestamp) > 1800
+    }
+
+    private func timestampDivider(for date: Date) -> some View {
+        HStack(spacing: 12) {
+            Rectangle()
+                .fill(Color(.separator).opacity(0.3))
+                .frame(height: 0.5)
+            Text(date, format: .dateTime.hour().minute())
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.tertiary)
+            Rectangle()
+                .fill(Color(.separator).opacity(0.3))
+                .frame(height: 0.5)
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 6)
     }
 
     private var channelInfoBar: some View {
@@ -125,8 +209,9 @@ struct CommunityChannelView: View {
             Spacer()
 
             HStack(spacing: 4) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 9))
+                Circle()
+                    .fill(.green)
+                    .frame(width: 5, height: 5)
                 Text("\(channel.memberCount)")
                     .font(.caption2.bold())
             }
@@ -139,6 +224,68 @@ struct CommunityChannelView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color(.secondarySystemGroupedBackground))
+    }
+
+    private var pinnedMessagesBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(accentColor)
+                .rotationEffect(.degrees(45))
+
+            if let lastPinned = pinnedMessages.last {
+                Text("\(lastPinned.senderName): \(lastPinned.text)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Text("\(pinnedMessages.count)")
+                .font(.system(size: 9).bold())
+                .foregroundStyle(.white)
+                .frame(width: 16, height: 16)
+                .background(accentColor)
+                .clipShape(Circle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(accentColor.opacity(0.06))
+    }
+
+    private var typingIndicatorView: some View {
+        HStack(spacing: 8) {
+            TypingDotsView()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 14))
+
+            Text("Someone is typing...")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+
+    private var scrollToBottomButton: some View {
+        Button {
+            withAnimation(.spring(duration: 0.3)) {
+                scrollPosition = "bottom"
+            }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .background(.ultraThinMaterial)
+                .clipShape(Circle())
+                .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+        }
     }
 
     private var quickMessagesBar: some View {
@@ -196,13 +343,58 @@ struct CommunityChannelView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(accentColor.opacity(0.04))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    @ViewBuilder
+    private func editBanner(_ message: CommunityMessage) -> some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(.orange)
+                .frame(width: 3, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Editing message")
+                    .font(.system(size: 10).bold())
+                    .foregroundStyle(.orange)
+                Text(message.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                withAnimation(.spring(duration: 0.2)) {
+                    editingMessage = nil
+                    messageText = ""
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.orange.opacity(0.04))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var chatInputBar: some View {
         HStack(spacing: 8) {
-            TextField("Message #\(channel.name)...", text: $messageText)
+            Button {
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+
+            TextField("Message #\(channel.name)...", text: $messageText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
+                .lineLimit(1...5)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Color(.tertiarySystemFill))
@@ -210,21 +402,28 @@ struct CommunityChannelView: View {
                 .focused($isInputFocused)
 
             Button {
-                let trimmed = messageText.trimmingCharacters(in: .whitespaces)
+                let trimmed = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
-                viewModel.sendMessage(to: channel.id, text: trimmed, replyTo: replyingTo)
+
+                if let editing = editingMessage {
+                    viewModel.editMessage(channelId: channel.id, messageId: editing.id, newText: trimmed)
+                    editingMessage = nil
+                } else {
+                    viewModel.sendMessage(to: channel.id, text: trimmed, replyTo: replyingTo)
+                    replyingTo = nil
+                    simulateTyping()
+                }
                 messageText = ""
-                replyingTo = nil
-                simulateTyping()
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
+                Image(systemName: editingMessage != nil ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                     .font(.title2)
-                    .foregroundStyle(messageText.trimmingCharacters(in: .whitespaces).isEmpty ? Color(.tertiaryLabel) : accentColor)
+                    .foregroundStyle(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(.tertiaryLabel) : accentColor)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            .disabled(messageText.trimmingCharacters(in: .whitespaces).isEmpty)
-            .sensoryFeedback(.impact(weight: .light), trigger: messageText.isEmpty)
+            .disabled(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .sensoryFeedback(.impact(weight: .light), trigger: currentChannel.messages.count)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color(.secondarySystemGroupedBackground))
     }
@@ -241,39 +440,76 @@ struct CommunityChannelView: View {
     }
 }
 
+private struct TypingDotsView: View {
+    @State private var phase: Int = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Color(.tertiaryLabel))
+                    .frame(width: 6, height: 6)
+                    .offset(y: phase == i ? -4 : 0)
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true)) {
+                phase = 0
+            }
+            Task {
+                while !Task.isCancelled {
+                    for i in 0..<3 {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            phase = i
+                        }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct CommunityBubble: View {
     let message: CommunityMessage
     let accentColor: Color
     let reactionEmojis: [String]
+    let showSenderInfo: Bool
     let onReact: (String) -> Void
     let onReply: () -> Void
+    let onDelete: (() -> Void)?
+    let onEdit: (() -> Void)?
+    let onPin: () -> Void
     @State private var showReactions: Bool = false
+    @State private var appeared: Bool = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             if !message.isCurrentUser {
-                VStack(spacing: 2) {
+                if showSenderInfo {
                     Text(message.senderEmoji)
-                        .font(.title3)
-                        .frame(width: 34, height: 34)
+                        .font(.system(size: 18))
+                        .frame(width: 32, height: 32)
                         .background(Color(.tertiarySystemFill))
                         .clipShape(Circle())
-
-                    if let badge = message.senderBadge {
-                        Text(badge)
-                            .font(.system(size: 10))
-                    }
+                } else {
+                    Color.clear.frame(width: 32, height: 32)
                 }
             } else {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
             }
 
-            VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 4) {
-                if !message.isCurrentUser {
+            VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 3) {
+                if showSenderInfo && !message.isCurrentUser {
                     HStack(spacing: 4) {
                         Text(message.senderName)
                             .font(.caption.bold())
                             .foregroundStyle(.primary)
+
+                        if let badge = message.senderBadge {
+                            Text(badge)
+                                .font(.system(size: 10))
+                        }
 
                         Text(message.timestamp, style: .relative)
                             .font(.system(size: 9))
@@ -281,34 +517,69 @@ private struct CommunityBubble: View {
                     }
                 }
 
-                if let replyName = message.replyToName, let replyText = message.replyToText {
+                if message.messageType == .system {
                     HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(accentColor.opacity(0.5))
-                            .frame(width: 2.5, height: 24)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(replyName)
-                                .font(.system(size: 10).bold())
-                                .foregroundStyle(accentColor)
-                            Text(replyText)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                        Text(message.text)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(.tertiarySystemFill).opacity(0.5))
+                    .clipShape(Capsule())
+                    .frame(maxWidth: .infinity)
+                } else {
+                    if let replyName = message.replyToName, let replyText = message.replyToText {
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(accentColor.opacity(0.5))
+                                .frame(width: 2.5, height: 24)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(replyName)
+                                    .font(.system(size: 10).bold())
+                                    .foregroundStyle(accentColor)
+                                Text(replyText)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accentColor.opacity(0.05))
+                        .clipShape(.rect(cornerRadius: 8))
+                    }
+
+                    VStack(alignment: message.isCurrentUser ? .trailing : .leading, spacing: 2) {
+                        Text(message.text)
+                            .font(.subheadline)
+                            .foregroundStyle(message.isCurrentUser ? .white : .primary)
+
+                        if message.isEdited {
+                            Text("edited")
+                                .font(.system(size: 9))
+                                .foregroundStyle(message.isCurrentUser ? Color.white.opacity(0.6) : Color(.tertiaryLabel))
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(accentColor.opacity(0.05))
-                    .clipShape(.rect(cornerRadius: 8))
-                }
-
-                Text(message.text)
-                    .font(.subheadline)
-                    .foregroundStyle(message.isCurrentUser ? .white : .primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(message.isCurrentUser ? accentColor : Color(.secondarySystemGroupedBackground))
                     .clipShape(.rect(cornerRadius: 18))
+
+                    if message.isPinned {
+                        HStack(spacing: 3) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8))
+                                .rotationEffect(.degrees(45))
+                            Text("Pinned")
+                                .font(.system(size: 9))
+                        }
+                        .foregroundStyle(accentColor)
+                    }
+                }
 
                 if !message.reactions.isEmpty {
                     HStack(spacing: 4) {
@@ -328,6 +599,19 @@ private struct CommunityBubble: View {
                                 .background(Color(.tertiarySystemFill))
                                 .clipShape(Capsule())
                             }
+                        }
+
+                        Button {
+                            withAnimation(.spring(duration: 0.25)) {
+                                showReactions.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "face.smiling")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 26, height: 26)
+                                .background(Color(.tertiarySystemFill))
+                                .clipShape(Circle())
                         }
                     }
                 }
@@ -349,10 +633,13 @@ private struct CommunityBubble: View {
                             }
                         }
                     }
+                    .padding(6)
+                    .background(.ultraThinMaterial)
+                    .clipShape(.rect(cornerRadius: 20))
                     .transition(.scale.combined(with: .opacity))
                 }
 
-                if message.isCurrentUser {
+                if message.isCurrentUser && showSenderInfo {
                     Text(message.timestamp, style: .relative)
                         .font(.system(size: 9))
                         .foregroundStyle(.tertiary)
@@ -374,21 +661,44 @@ private struct CommunityBubble: View {
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
+                Button { onPin() } label: {
+                    Label(message.isPinned ? "Unpin" : "Pin", systemImage: message.isPinned ? "pin.slash.fill" : "pin.fill")
+                }
+                if let onEdit {
+                    Button { onEdit() } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                }
+                if let onDelete {
+                    Divider()
+                    Button(role: .destructive) { onDelete() } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
             }
 
             if message.isCurrentUser {
-                VStack(spacing: 2) {
+                if showSenderInfo {
                     Text(message.senderEmoji)
-                        .font(.title3)
-                        .frame(width: 34, height: 34)
+                        .font(.system(size: 18))
+                        .frame(width: 32, height: 32)
                         .background(accentColor.opacity(0.15))
                         .clipShape(Circle())
+                } else {
+                    Color.clear.frame(width: 32, height: 32)
                 }
             } else {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .padding(.vertical, showSenderInfo ? 4 : 1)
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 8)
+        .onAppear {
+            withAnimation(.spring(duration: 0.3)) {
+                appeared = true
+            }
+        }
     }
 }

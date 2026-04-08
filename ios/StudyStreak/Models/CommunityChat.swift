@@ -50,8 +50,18 @@ nonisolated struct CommunityMessage: Identifiable, Codable, Hashable, Sendable {
     var replyToId: UUID?
     var replyToName: String?
     var replyToText: String?
+    var messageType: MessageType
+    var isEdited: Bool
+    var isPinned: Bool
 
-    init(id: UUID = UUID(), senderName: String, senderEmoji: String, senderBadge: String? = nil, text: String, timestamp: Date = Date(), isCurrentUser: Bool = false, reactions: [CommunityReaction] = [], replyToId: UUID? = nil, replyToName: String? = nil, replyToText: String? = nil) {
+    nonisolated enum MessageType: String, Codable, Sendable {
+        case text
+        case system
+        case image
+        case poll
+    }
+
+    init(id: UUID = UUID(), senderName: String, senderEmoji: String, senderBadge: String? = nil, text: String, timestamp: Date = Date(), isCurrentUser: Bool = false, reactions: [CommunityReaction] = [], replyToId: UUID? = nil, replyToName: String? = nil, replyToText: String? = nil, messageType: MessageType = .text, isEdited: Bool = false, isPinned: Bool = false) {
         self.id = id
         self.senderName = senderName
         self.senderEmoji = senderEmoji
@@ -63,6 +73,9 @@ nonisolated struct CommunityMessage: Identifiable, Codable, Hashable, Sendable {
         self.replyToId = replyToId
         self.replyToName = replyToName
         self.replyToText = replyToText
+        self.messageType = messageType
+        self.isEdited = isEdited
+        self.isPinned = isPinned
     }
 }
 
