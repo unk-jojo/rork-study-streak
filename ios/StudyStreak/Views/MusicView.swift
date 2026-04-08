@@ -969,55 +969,88 @@ struct MusicView: View {
     }
 
     private var spotifyConnectAccountPrompt: some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [.green, .green.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 72, height: 72)
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.white)
-                }
-
-                Text("Connect Spotify")
-                    .font(.title3.bold())
-                Text("Sign in to access your playlists,\nsaved tracks, and personalized music")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Button {
-                Task { await viewModel.authenticateSpotify() }
-            } label: {
-                HStack(spacing: 8) {
-                    if viewModel.spotifyAuth.isAuthenticating {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        Image(systemName: "person.crop.circle.badge.checkmark")
+        VStack(spacing: 0) {
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.11, green: 0.73, blue: 0.33), Color(red: 0.07, green: 0.5, blue: 0.22)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .frame(height: 140)
+                .overlay {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "waveform")
+                            .font(.system(size: 80, weight: .ultraLight))
+                            .foregroundStyle(.white.opacity(0.12))
+                            .rotationEffect(.degrees(-12))
+                            .offset(x: 20, y: -10)
                     }
-                    Text(viewModel.spotifyAuth.isAuthenticating ? "Connecting..." : "Sign in with Spotify")
-                        .fontWeight(.semibold)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(.green.gradient)
-                .foregroundStyle(.white)
-                .clipShape(.rect(cornerRadius: 14))
-            }
-            .disabled(viewModel.spotifyAuth.isAuthenticating)
+                .clipped()
 
-            if let error = viewModel.spotifyAuth.authError {
-                Text(error)
-                    .font(.caption)
+                VStack(spacing: 6) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+                    Text("Spotify")
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                    Text("Your music, your way")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+
+            VStack(spacing: 16) {
+                VStack(spacing: 10) {
+                    SpotifyFeatureRow(icon: "music.note.list", text: "Access your playlists & liked songs")
+                    SpotifyFeatureRow(icon: "clock.fill", text: "See recently played & top tracks")
+                    SpotifyFeatureRow(icon: "magnifyingglass", text: "Search the entire Spotify catalog")
+                }
+
+                Button {
+                    Task { await viewModel.authenticateSpotify() }
+                } label: {
+                    HStack(spacing: 10) {
+                        if viewModel.spotifyAuth.isAuthenticating {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "link.circle.fill")
+                                .font(.body.weight(.semibold))
+                        }
+                        Text(viewModel.spotifyAuth.isAuthenticating ? "Connecting..." : "Continue with Spotify")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(Color(red: 0.11, green: 0.73, blue: 0.33))
+                    .foregroundStyle(.white)
+                    .clipShape(.rect(cornerRadius: 14))
+                }
+                .disabled(viewModel.spotifyAuth.isAuthenticating)
+                .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.spotifyAuth.isAuthenticating)
+
+                if let error = viewModel.spotifyAuth.authError {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                        Text(error)
+                            .font(.caption)
+                    }
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
+                }
+
+                Text("We'll never post without your permission")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
+            .padding(20)
+            .background(Color(.secondarySystemGroupedBackground))
         }
-        .padding(24)
-        .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 20))
     }
 
@@ -1100,50 +1133,57 @@ struct MusicView: View {
     }
 
     private var spotifyUserAccountHeader: some View {
-        HStack(spacing: 12) {
-            if let avatarURL = viewModel.spotifyAuth.userProfile?.avatarURL, let url = URL(string: avatarURL) {
-                Color(.tertiarySystemFill)
-                    .frame(width: 44, height: 44)
-                    .overlay {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().aspectRatio(contentMode: .fill)
+        HStack(spacing: 14) {
+            ZStack {
+                if let avatarURL = viewModel.spotifyAuth.userProfile?.avatarURL, let url = URL(string: avatarURL) {
+                    Color(.tertiarySystemFill)
+                        .frame(width: 48, height: 48)
+                        .overlay {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image {
+                                    image.resizable().aspectRatio(contentMode: .fill)
+                                }
                             }
+                            .allowsHitTesting(false)
                         }
-                        .allowsHitTesting(false)
-                    }
-                    .clipShape(Circle())
-            } else {
+                        .clipShape(Circle())
+                } else {
+                    Circle()
+                        .fill(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.15))
+                        .frame(width: 48, height: 48)
+                        .overlay {
+                            Image(systemName: "person.crop.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                        }
+                }
+
                 Circle()
-                    .fill(.green.opacity(0.15))
-                    .frame(width: 44, height: 44)
+                    .fill(.green)
+                    .frame(width: 12, height: 12)
                     .overlay {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.green)
+                        Circle().stroke(Color(.secondarySystemGroupedBackground), lineWidth: 2)
                     }
+                    .offset(x: 17, y: 17)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(viewModel.spotifyAuth.userProfile?.displayName ?? "Spotify User")
-                    .font(.subheadline.weight(.semibold))
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(.green)
-                        .frame(width: 6, height: 6)
-                    Text("Connected")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(viewModel.spotifyAuth.userProfile?.displayName ?? "Spotify User")
+                        .font(.subheadline.weight(.semibold))
                     if viewModel.spotifyAuth.userProfile?.isPremium == true {
                         Text("PREMIUM")
-                            .font(.system(size: 8, weight: .heavy))
-                            .foregroundStyle(.green)
+                            .font(.system(size: 7, weight: .heavy))
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.green.opacity(0.12))
+                            .background(Color(red: 0.11, green: 0.73, blue: 0.33))
                             .clipShape(Capsule())
                     }
                 }
+                Text("Spotify · Connected")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -1153,9 +1193,9 @@ struct MusicView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
                     .padding(8)
-                    .background(.green.opacity(0.1))
+                    .background(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.1))
                     .clipShape(Circle())
             }
         }
@@ -1522,6 +1562,26 @@ private struct RecentCard: View {
             .clipShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SpotifyFeatureRow: View {
+    let icon: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color(red: 0.11, green: 0.73, blue: 0.33))
+                .frame(width: 28, height: 28)
+                .background(Color(red: 0.11, green: 0.73, blue: 0.33).opacity(0.1))
+                .clipShape(Circle())
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
     }
 }
 
@@ -3487,12 +3547,12 @@ private struct MusicConnectionSheet: View {
                             icon: "waveform.circle.fill",
                             name: "Spotify",
                             description: viewModel.spotifyAuth.isAuthenticated
-                                ? "Connected · \(viewModel.spotifyAuth.userProfile?.displayName ?? "Your account")"
-                                : "Sign in to access your playlists",
-                            color: .green,
+                                ? "Connected · \(viewModel.spotifyAuth.userProfile?.displayName ?? "Your account")\(viewModel.spotifyAuth.userProfile?.isPremium == true ? " · Premium" : "")"
+                                : "Playlists, liked songs & personalized music",
+                            color: Color(red: 0.11, green: 0.73, blue: 0.33),
                             isConnected: viewModel.spotifyAuth.isAuthenticated,
                             isPreferred: viewModel.preferredService == .spotify,
-                            actionLabel: viewModel.spotifyAuth.isAuthenticated ? "Disconnect" : "Sign In"
+                            actionLabel: viewModel.spotifyAuth.isAuthenticated ? "Disconnect" : "Connect"
                         ) {
                             if viewModel.spotifyAuth.isAuthenticated {
                                 viewModel.disconnectSpotify()
