@@ -59,6 +59,7 @@ class BrightspaceViewModel {
     private let service = BrightspaceService.shared
     private var authSession: ASWebAuthenticationSession?
     private var contextProvider: BSPresentationContextProvider?
+    private var sessionExpiredHandled = false
 
     init() {
         isSignedIn = service.isSignedIn
@@ -239,6 +240,7 @@ class BrightspaceViewModel {
 
     func reconnect() {
         sessionExpired = false
+        sessionExpiredHandled = false
         signInError = nil
         errorMessage = nil
         service.restoreSavedCookies()
@@ -252,6 +254,7 @@ class BrightspaceViewModel {
         syncProgress = 0
         failedCourseLoads = 0
         errorMessage = nil
+        sessionExpiredHandled = false
         defer {
             isSyncing = false
             lastSyncedAt = Date()
@@ -260,6 +263,7 @@ class BrightspaceViewModel {
         await loadEnrollments()
 
         guard !enrollments.isEmpty || isSignedIn else { return }
+        guard !sessionExpiredHandled else { return }
 
         do {
             userProfile = try await service.fetchWhoAmI()
@@ -322,8 +326,13 @@ class BrightspaceViewModel {
 
         let valid = await service.validateConnection()
         if !valid {
-            handleSessionExpiry()
-            return
+            service.restoreSavedCookies()
+            try? await Task.sleep(for: .seconds(1))
+            let retryValid = await service.validateConnection()
+            if !retryValid {
+                handleSessionExpiry()
+                return
+            }
         }
         await loadInitialData()
     }
@@ -345,6 +354,7 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError {
             if error.isSessionError {
                 handleSessionExpiry()
+                return
             }
             errorMessage = error.localizedDescription
         } catch {
@@ -353,12 +363,15 @@ class BrightspaceViewModel {
     }
 
     private func handleSessionExpiry() {
+        guard !sessionExpiredHandled else { return }
+        sessionExpiredHandled = true
         isSignedIn = false
         sessionExpired = true
         signInError = "Your session has expired. Please sign in again."
     }
 
     func loadGrades(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
             gradeValues[orgUnitId] = grades
@@ -371,6 +384,7 @@ class BrightspaceViewModel {
     }
 
     func loadDropboxFolders(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let folders = try await service.fetchDropboxFolders(orgUnitId: orgUnitId)
             dropboxFolders[orgUnitId] = folders
@@ -383,6 +397,7 @@ class BrightspaceViewModel {
     }
 
     func loadNews(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let items = try await service.fetchNews(orgUnitId: orgUnitId)
             newsItems[orgUnitId] = items
@@ -515,27 +530,36 @@ class BrightspaceViewModel {
     }
 
     func loadContentModules(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let modules = try await service.fetchContentModules(orgUnitId: orgUnitId)
             contentModules[orgUnitId] = modules
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
             contentModules[orgUnitId] = contentModules[orgUnitId] ?? []
         }
     }
 
     func loadDiscussionForums(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let forums = try await service.fetchDiscussionForums(orgUnitId: orgUnitId)
             discussionForums[orgUnitId] = forums
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
             discussionForums[orgUnitId] = discussionForums[orgUnitId] ?? []
         }
     }
 
     func loadCalendarEvents(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
         do {
             let events = try await service.fetchCalendarEvents(orgUnitId: orgUnitId)
             calendarEvents[orgUnitId] = events
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
         } catch {
             calendarEvents[orgUnitId] = calendarEvents[orgUnitId] ?? []
         }

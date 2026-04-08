@@ -350,10 +350,13 @@ class BrightspaceService: NSObject {
             }
 
             if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                if retryCount < 1 {
+                if retryCount < 2 {
                     restoreSavedCookies()
-                    try await Task.sleep(for: .milliseconds(500))
+                    try await Task.sleep(for: .seconds(Double(retryCount + 1) * 0.5))
                     return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                }
+                if httpResponse.statusCode == 403 && !url.contains("/d2l/api/lp/") {
+                    throw BrightspaceError.apiFailed("Access denied (HTTP 403)")
                 }
                 database.setBool(false, forKey: "bs_cookie_logged_in")
                 throw BrightspaceError.sessionExpired
@@ -363,15 +366,17 @@ class BrightspaceService: NSObject {
                 if let location = httpResponse.value(forHTTPHeaderField: "Location") {
                     let loc = location.lowercased()
                     let loginRedirects = [
-                        "/d2l/login", "/d2l/lp/auth",
-                        "saml", "adfs", "shibboleth", "cas/login",
-                        "microsoftonline.com", "login.microsoft.com",
-                        "okta.com", "accounts.google.com",
-                        "pingfederate", "idp/authn",
-                        "onelogin.com", "keycloak", "forgerock",
-                        "login.live.com"
+                        "/d2l/login", "/d2l/lp/auth/login",
+                        "adfs/ls", "shibboleth/login",
+                        "microsoftonline.com/", "login.microsoft.com/",
+                        "accounts.google.com/"
                     ]
                     if loginRedirects.contains(where: { loc.contains($0) }) {
+                        if retryCount < 1 {
+                            restoreSavedCookies()
+                            try await Task.sleep(for: .seconds(1))
+                            return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                        }
                         database.setBool(false, forKey: "bs_cookie_logged_in")
                         throw BrightspaceError.sessionExpired
                     }
@@ -380,11 +385,26 @@ class BrightspaceService: NSObject {
 
             if let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type"),
                contentType.contains("text/html"),
-               let html = String(data: data, encoding: .utf8),
-               (html.contains("/d2l/login") || html.contains("login-form") || html.contains("loginForm") || html.contains("d2l-login")),
                !url.contains("/d2l/login") {
-                database.setBool(false, forKey: "bs_cookie_logged_in")
-                throw BrightspaceError.sessionExpired
+                let dataSize = data.count
+                if dataSize < 50000,
+                   let html = String(data: data, encoding: .utf8) {
+                    let loginSignals = [
+                        html.contains("<form") && html.contains("/d2l/lp/auth/login"),
+                        html.contains("d2l-login") && html.contains("action="),
+                        html.contains("loginForm") && html.contains("password")
+                    ]
+                    let matchCount = loginSignals.filter { $0 }.count
+                    if matchCount >= 1 {
+                        if retryCount < 1 {
+                            restoreSavedCookies()
+                            try await Task.sleep(for: .seconds(1))
+                            return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                        }
+                        database.setBool(false, forKey: "bs_cookie_logged_in")
+                        throw BrightspaceError.sessionExpired
+                    }
+                }
             }
 
             return (data, httpResponse)
@@ -426,9 +446,6 @@ class BrightspaceService: NSObject {
             }
 
             guard httpResponse.statusCode == 200 else {
-                if httpResponse.statusCode == 403 {
-                    throw BrightspaceError.sessionExpired
-                }
                 throw BrightspaceError.apiFailed("Failed to fetch enrollments (HTTP \(httpResponse.statusCode))")
             }
 
@@ -556,8 +573,13 @@ class BrightspaceService: NSObject {
         do {
             let (_, httpResponse) = try await authenticatedRequest(url: urlString)
             return httpResponse.statusCode == 200
+        } catch let error as BrightspaceError {
+            if error.isSessionError {
+                return false
+            }
+            return true
         } catch {
-            return false
+            return true
         }
     }
 
