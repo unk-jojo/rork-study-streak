@@ -90,6 +90,9 @@ class MusicViewModel {
     let spotifyPreviewPlayer = SpotifyPreviewPlayer()
     let spotifyAuth = SpotifyAuthService.shared
 
+    var spotifyQueue: [SpotifyTrackResult] = []
+    var spotifyQueueIndex: Int = -1
+
     private let spotifyConnectedKey = "spotify_connected"
     private let favoritesKey = "music_favorite_ids"
     private let recentKey = "music_recent_ids"
@@ -195,6 +198,10 @@ class MusicViewModel {
                     self.musicService.startProgressTracking()
                 }
             }
+        }
+
+        spotifyPreviewPlayer.onTrackFinished = { [weak self] in
+            self?.playNextInSpotifyQueue()
         }
     }
 
@@ -442,6 +449,12 @@ class MusicViewModel {
     }
 
     func playSpotifyTrack(_ track: SpotifyTrackResult) {
+        if spotifyPreviewPlayer.currentTrackID == track.id {
+            spotifyPreviewPlayer.togglePlayPause()
+            isPlayingMusic = spotifyPreviewPlayer.isPlaying
+            return
+        }
+
         playbackError = nil
         ApplicationMusicPlayer.shared.pause()
         musicService.stopProgressTracking()
@@ -467,6 +480,76 @@ class MusicViewModel {
         }
     }
 
+    func playSpotifyTrackFromQueue(_ track: SpotifyTrackResult, queue: [SpotifyTrackResult]) {
+        spotifyQueue = queue
+        spotifyQueueIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
+        playSpotifyTrack(track)
+    }
+
+    func skipSpotifyForward() {
+        guard !spotifyQueue.isEmpty else { return }
+        let nextIndex = spotifyQueueIndex + 1
+        guard nextIndex < spotifyQueue.count else {
+            spotifyPreviewPlayer.stop()
+            isPlayingMusic = false
+            return
+        }
+        spotifyQueueIndex = nextIndex
+        let nextTrack = spotifyQueue[nextIndex]
+        playSpotifyTrackDirectly(nextTrack)
+    }
+
+    func skipSpotifyBackward() {
+        guard !spotifyQueue.isEmpty else { return }
+        if spotifyPreviewPlayer.currentTime > 3 {
+            spotifyPreviewPlayer.seekTo(progress: 0)
+            return
+        }
+        let prevIndex = spotifyQueueIndex - 1
+        guard prevIndex >= 0 else {
+            spotifyPreviewPlayer.seekTo(progress: 0)
+            return
+        }
+        spotifyQueueIndex = prevIndex
+        let prevTrack = spotifyQueue[prevIndex]
+        playSpotifyTrackDirectly(prevTrack)
+    }
+
+    private func playSpotifyTrackDirectly(_ track: SpotifyTrackResult) {
+        playbackError = nil
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL
+        currentAlbumName = track.albumName
+
+        if let previewURL = track.previewURL, !previewURL.isEmpty {
+            isPlayingMusic = true
+            spotifyPreviewPlayer.play(
+                trackID: track.id,
+                previewURL: previewURL,
+                title: track.title,
+                artist: track.artist,
+                artworkURL: track.artworkURL,
+                album: track.albumName
+            )
+        } else {
+            Task {
+                await fetchAndPlaySpotifyPreview(track)
+            }
+        }
+    }
+
+    private func playNextInSpotifyQueue() {
+        guard !spotifyQueue.isEmpty else { return }
+        let nextIndex = spotifyQueueIndex + 1
+        if nextIndex < spotifyQueue.count {
+            spotifyQueueIndex = nextIndex
+            playSpotifyTrackDirectly(spotifyQueue[nextIndex])
+        } else {
+            isPlayingMusic = false
+        }
+    }
+
     private func fetchAndPlaySpotifyPreview(_ track: SpotifyTrackResult) async {
         spotifyPreviewPlayer.isLoading = true
         isPlayingMusic = true
@@ -482,10 +565,14 @@ class MusicViewModel {
             )
         } else {
             spotifyPreviewPlayer.isLoading = false
-            isPlayingMusic = false
-            showError("No preview available for this track. Opening in Spotify...")
-            try? await Task.sleep(for: .milliseconds(800))
-            openSpotifyTrack(track)
+            if !spotifyQueue.isEmpty && spotifyQueueIndex + 1 < spotifyQueue.count {
+                playNextInSpotifyQueue()
+            } else {
+                isPlayingMusic = false
+                showError("No preview available. Opening in Spotify...")
+                try? await Task.sleep(for: .milliseconds(800))
+                openSpotifyTrack(track)
+            }
         }
     }
 
@@ -541,6 +628,8 @@ class MusicViewModel {
 
     func stopPlayback() {
         spotifyPreviewPlayer.stop()
+        spotifyQueue = []
+        spotifyQueueIndex = -1
         let player = ApplicationMusicPlayer.shared
         player.pause()
         player.queue.entries = []
@@ -553,6 +642,10 @@ class MusicViewModel {
     }
 
     func skipForward() {
+        if spotifyPreviewPlayer.hasTrack || !spotifyQueue.isEmpty {
+            skipSpotifyForward()
+            return
+        }
         Task {
             try? await ApplicationMusicPlayer.shared.skipToNextEntry()
             try? await Task.sleep(for: .milliseconds(300))
@@ -561,6 +654,10 @@ class MusicViewModel {
     }
 
     func skipBackward() {
+        if spotifyPreviewPlayer.hasTrack || !spotifyQueue.isEmpty {
+            skipSpotifyBackward()
+            return
+        }
         let player = ApplicationMusicPlayer.shared
         if player.playbackTime > 3 {
             player.playbackTime = 0
@@ -574,7 +671,11 @@ class MusicViewModel {
     }
 
     func seekTo(_ progress: Double) {
-        musicService.seekTo(progress: progress)
+        if spotifyPreviewPlayer.hasTrack {
+            spotifyPreviewPlayer.seekTo(progress: progress)
+        } else {
+            musicService.seekTo(progress: progress)
+        }
     }
 
     func toggleShuffle() {

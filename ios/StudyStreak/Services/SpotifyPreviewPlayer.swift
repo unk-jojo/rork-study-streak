@@ -12,12 +12,18 @@ class SpotifyPreviewPlayer {
     var currentTrackArtworkURL: String?
     var currentTrackAlbum: String?
     var isLoading: Bool = false
+    var currentDuration: TimeInterval = 0
+    var currentTime: TimeInterval = 0
+
+    var onTrackFinished: (() -> Void)?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var errorObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
+    private var retryCount: Int = 0
+    private let maxRetries = 1
 
     var hasTrack: Bool {
         currentTrackID != nil
@@ -29,9 +35,10 @@ class SpotifyPreviewPlayer {
             return
         }
 
-        stop()
+        stopInternal()
         lastError = nil
         isLoading = true
+        retryCount = 0
 
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -42,17 +49,30 @@ class SpotifyPreviewPlayer {
             return
         }
 
-        let playerItem = AVPlayerItem(url: url)
-        let newPlayer = AVPlayer(playerItem: playerItem)
-        newPlayer.automaticallyWaitsToMinimizeStalling = true
-        player = newPlayer
         currentTrackID = trackID
         currentTrackTitle = title
         currentTrackArtist = artist
         currentTrackArtworkURL = artworkURL
         currentTrackAlbum = album
         playbackProgress = 0
+        currentTime = 0
+        currentDuration = 0
         isPaused = false
+
+        startPlayback(url: url)
+    }
+
+    private func startPlayback(url: URL) {
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0"]
+        ])
+        let playerItem = AVPlayerItem(asset: asset)
+        playerItem.preferredForwardBufferDuration = 10
+
+        let newPlayer = AVPlayer(playerItem: playerItem)
+        newPlayer.automaticallyWaitsToMinimizeStalling = true
+        newPlayer.volume = 1.0
+        player = newPlayer
 
         statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
@@ -61,17 +81,30 @@ class SpotifyPreviewPlayer {
                 case .readyToPlay:
                     self.isLoading = false
                     self.isPlaying = true
+                    let dur = CMTimeGetSeconds(item.duration)
+                    if dur.isFinite && dur > 0 {
+                        self.currentDuration = dur
+                    }
                 case .failed:
-                    self.isLoading = false
-                    self.lastError = item.error?.localizedDescription ?? "Failed to load track"
-                    self.clearPlayback()
+                    if self.retryCount < self.maxRetries {
+                        self.retryCount += 1
+                        self.removeObservers()
+                        self.player?.pause()
+                        self.player = nil
+                        try? await Task.sleep(for: .milliseconds(500))
+                        self.startPlayback(url: url)
+                    } else {
+                        self.isLoading = false
+                        self.lastError = item.error?.localizedDescription ?? "Failed to load track"
+                        self.clearPlayback(notify: false)
+                    }
                 default:
                     break
                 }
             }
         }
 
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak newPlayer] time in
             guard let newPlayer, let currentItem = newPlayer.currentItem else { return }
             let duration = currentItem.duration
@@ -79,6 +112,8 @@ class SpotifyPreviewPlayer {
             let currentSeconds = CMTimeGetSeconds(time)
             if durationSeconds > 0 && durationSeconds.isFinite {
                 Task { @MainActor [weak self] in
+                    self?.currentTime = currentSeconds
+                    self?.currentDuration = durationSeconds
                     self?.playbackProgress = currentSeconds / durationSeconds
                 }
             }
@@ -90,7 +125,10 @@ class SpotifyPreviewPlayer {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.clearPlayback()
+                guard let self else { return }
+                let callback = self.onTrackFinished
+                self.clearPlayback(notify: false)
+                callback?()
             }
         }
 
@@ -102,7 +140,7 @@ class SpotifyPreviewPlayer {
             Task { @MainActor [weak self] in
                 let err = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
                 self?.lastError = err?.localizedDescription ?? "Playback failed"
-                self?.clearPlayback()
+                self?.clearPlayback(notify: false)
             }
         }
 
@@ -124,6 +162,10 @@ class SpotifyPreviewPlayer {
     }
 
     func stop() {
+        stopInternal()
+    }
+
+    private func stopInternal() {
         removeObservers()
         player?.pause()
         player = nil
@@ -138,7 +180,13 @@ class SpotifyPreviewPlayer {
         }
     }
 
-    private func clearPlayback() {
+    func seekTo(progress: Double) {
+        guard let player, currentDuration > 0 else { return }
+        let time = CMTime(seconds: progress * currentDuration, preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func clearPlayback(notify: Bool) {
         removeObservers()
         player?.pause()
         player = nil
@@ -151,6 +199,8 @@ class SpotifyPreviewPlayer {
         currentTrackArtworkURL = nil
         currentTrackAlbum = nil
         playbackProgress = 0
+        currentTime = 0
+        currentDuration = 0
     }
 
     private func clearTrackInfo() {
@@ -163,6 +213,8 @@ class SpotifyPreviewPlayer {
         currentTrackArtworkURL = nil
         currentTrackAlbum = nil
         playbackProgress = 0
+        currentTime = 0
+        currentDuration = 0
     }
 
     private func removeObservers() {
@@ -180,5 +232,20 @@ class SpotifyPreviewPlayer {
         }
         statusObserver?.invalidate()
         statusObserver = nil
+    }
+
+    var formattedCurrentTime: String {
+        formatTime(currentTime)
+    }
+
+    var formattedDuration: String {
+        formatTime(currentDuration)
+    }
+
+    private func formatTime(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
+        let mins = Int(seconds) / 60
+        let secs = Int(seconds) % 60
+        return String(format: "%d:%02d", mins, secs)
     }
 }

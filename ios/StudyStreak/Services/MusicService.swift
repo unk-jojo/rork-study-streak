@@ -384,9 +384,28 @@ class MusicService {
     }
 
     func fetchSpotifyTrackPreviewURL(trackID: String) async -> String? {
-        guard let token = await getSpotifyToken() else { return nil }
+        let markets = ["US", "GB", "DE", "JP", "AU", "BR"]
 
-        guard let url = URL(string: "https://api.spotify.com/v1/tracks/\(trackID)?market=US") else { return nil }
+        if let userToken = await SpotifyAuthService.shared.getValidToken() {
+            for market in markets {
+                if let preview = await fetchPreviewWithToken(trackID: trackID, token: userToken, market: market) {
+                    return preview
+                }
+            }
+        }
+
+        guard let clientToken = await getSpotifyToken() else { return nil }
+        for market in markets {
+            if let preview = await fetchPreviewWithToken(trackID: trackID, token: clientToken, market: market) {
+                return preview
+            }
+        }
+
+        return nil
+    }
+
+    private func fetchPreviewWithToken(trackID: String, token: String, market: String) async -> String? {
+        guard let url = URL(string: "https://api.spotify.com/v1/tracks/\(trackID)?market=\(market)") else { return nil }
 
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -394,7 +413,10 @@ class MusicService {
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let decoded = try JSONDecoder().decode(SpotifyTrackItem.self, from: data)
-            return decoded.preview_url
+            if let preview = decoded.preview_url, !preview.isEmpty {
+                return preview
+            }
+            return nil
         } catch {
             return nil
         }
