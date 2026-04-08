@@ -278,39 +278,46 @@ class BrightspaceViewModel {
         let totalTasks = courses.count * 6
         var completedTasks = 0
 
-        await withTaskGroup(of: Void.self) { group in
-            for enrollment in courses {
-                let orgId = enrollment.orgUnit.id
+        let maxConcurrent = 3
+        for batchStart in stride(from: 0, to: courses.count, by: maxConcurrent) {
+            guard !sessionExpiredHandled else { break }
+            let batchEnd = min(batchStart + maxConcurrent, courses.count)
+            let batch = Array(courses[batchStart..<batchEnd])
 
-                group.addTask {
-                    await self.loadGrades(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
-                }
-                group.addTask {
-                    await self.loadDropboxFolders(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
-                }
-                group.addTask {
-                    await self.loadNews(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
-                }
-                group.addTask {
-                    await self.loadContentModules(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
-                }
-                group.addTask {
-                    await self.loadCalendarEvents(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
-                }
-                group.addTask {
-                    await self.loadDiscussionForums(for: orgId)
-                    completedTasks += 1
-                    self.syncProgress = Double(completedTasks) / Double(totalTasks)
+            await withTaskGroup(of: Void.self) { group in
+                for enrollment in batch {
+                    let orgId = enrollment.orgUnit.id
+
+                    group.addTask {
+                        await self.loadGrades(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadDropboxFolders(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadNews(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadContentModules(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadCalendarEvents(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadDiscussionForums(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
                 }
             }
         }
@@ -324,10 +331,12 @@ class BrightspaceViewModel {
         guard isSignedIn, !isLoading, !isSyncing else { return }
         if let last = lastSyncedAt, Date().timeIntervalSince(last) < 300 { return }
 
+        service.restoreSavedCookies()
+
         let valid = await service.validateConnection()
         if !valid {
+            try? await Task.sleep(for: .seconds(1.5))
             service.restoreSavedCookies()
-            try? await Task.sleep(for: .seconds(1))
             let retryValid = await service.validateConnection()
             if !retryValid {
                 handleSessionExpiry()
@@ -353,8 +362,18 @@ class BrightspaceViewModel {
             enrollments = try await service.fetchMyEnrollments()
         } catch let error as BrightspaceError {
             if error.isSessionError {
-                handleSessionExpiry()
-                return
+                service.restoreSavedCookies()
+                try? await Task.sleep(for: .seconds(1))
+                do {
+                    enrollments = try await service.fetchMyEnrollments()
+                    return
+                } catch let retryError as BrightspaceError where retryError.isSessionError {
+                    handleSessionExpiry()
+                    return
+                } catch {
+                    handleSessionExpiry()
+                    return
+                }
             }
             errorMessage = error.localizedDescription
         } catch {
@@ -378,8 +397,14 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            gradeValues[orgUnitId] = gradeValues[orgUnitId] ?? []
-            failedCourseLoads += 1
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
+                gradeValues[orgUnitId] = grades
+            } catch {
+                gradeValues[orgUnitId] = gradeValues[orgUnitId] ?? []
+                failedCourseLoads += 1
+            }
         }
     }
 
@@ -391,8 +416,14 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            dropboxFolders[orgUnitId] = dropboxFolders[orgUnitId] ?? []
-            failedCourseLoads += 1
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let folders = try await service.fetchDropboxFolders(orgUnitId: orgUnitId)
+                dropboxFolders[orgUnitId] = folders
+            } catch {
+                dropboxFolders[orgUnitId] = dropboxFolders[orgUnitId] ?? []
+                failedCourseLoads += 1
+            }
         }
     }
 
@@ -404,8 +435,14 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            newsItems[orgUnitId] = newsItems[orgUnitId] ?? []
-            failedCourseLoads += 1
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let items = try await service.fetchNews(orgUnitId: orgUnitId)
+                newsItems[orgUnitId] = items
+            } catch {
+                newsItems[orgUnitId] = newsItems[orgUnitId] ?? []
+                failedCourseLoads += 1
+            }
         }
     }
 
@@ -537,7 +574,13 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            contentModules[orgUnitId] = contentModules[orgUnitId] ?? []
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let modules = try await service.fetchContentModules(orgUnitId: orgUnitId)
+                contentModules[orgUnitId] = modules
+            } catch {
+                contentModules[orgUnitId] = contentModules[orgUnitId] ?? []
+            }
         }
     }
 
@@ -549,7 +592,13 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            discussionForums[orgUnitId] = discussionForums[orgUnitId] ?? []
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let forums = try await service.fetchDiscussionForums(orgUnitId: orgUnitId)
+                discussionForums[orgUnitId] = forums
+            } catch {
+                discussionForums[orgUnitId] = discussionForums[orgUnitId] ?? []
+            }
         }
     }
 
@@ -561,7 +610,13 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
         } catch {
-            calendarEvents[orgUnitId] = calendarEvents[orgUnitId] ?? []
+            try? await Task.sleep(for: .seconds(1))
+            do {
+                let events = try await service.fetchCalendarEvents(orgUnitId: orgUnitId)
+                calendarEvents[orgUnitId] = events
+            } catch {
+                calendarEvents[orgUnitId] = calendarEvents[orgUnitId] ?? []
+            }
         }
     }
 

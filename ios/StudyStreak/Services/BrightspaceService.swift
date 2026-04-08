@@ -349,10 +349,12 @@ class BrightspaceService: NSObject {
                 throw BrightspaceError.apiFailed("Invalid response")
             }
 
+            persistResponseCookies(from: httpResponse, for: requestURL)
+
             if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
                 if retryCount < 2 {
                     restoreSavedCookies()
-                    try await Task.sleep(for: .seconds(Double(retryCount + 1) * 0.5))
+                    try await Task.sleep(for: .seconds(Double(retryCount + 1) * 0.8))
                     return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
                 }
                 if httpResponse.statusCode == 403 && !url.contains("/d2l/api/lp/") {
@@ -374,13 +376,22 @@ class BrightspaceService: NSObject {
                     if loginRedirects.contains(where: { loc.contains($0) }) {
                         if retryCount < 1 {
                             restoreSavedCookies()
-                            try await Task.sleep(for: .seconds(1))
+                            try await Task.sleep(for: .seconds(1.5))
                             return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
                         }
                         database.setBool(false, forKey: "bs_cookie_logged_in")
                         throw BrightspaceError.sessionExpired
                     }
                 }
+            }
+
+            if httpResponse.statusCode == 429 {
+                if retryCount < 2 {
+                    let delay = Double(retryCount + 1) * 2.0
+                    try await Task.sleep(for: .seconds(delay))
+                    return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                }
+                throw BrightspaceError.apiFailed("Too many requests. Please try again shortly.")
             }
 
             if let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type"),
@@ -398,7 +409,7 @@ class BrightspaceService: NSObject {
                     if matchCount >= 1 {
                         if retryCount < 1 {
                             restoreSavedCookies()
-                            try await Task.sleep(for: .seconds(1))
+                            try await Task.sleep(for: .seconds(1.5))
                             return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
                         }
                         database.setBool(false, forKey: "bs_cookie_logged_in")
@@ -410,12 +421,39 @@ class BrightspaceService: NSObject {
             return (data, httpResponse)
         } catch let error as BrightspaceError {
             throw error
+        } catch let error as URLError where error.code == .timedOut {
+            if retryCount < 2 {
+                try await Task.sleep(for: .seconds(Double(retryCount + 1) * 1.5))
+                return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+            }
+            throw BrightspaceError.networkError("Request timed out. Please check your connection.")
         } catch {
             if retryCount < 2 {
                 try await Task.sleep(for: .seconds(1))
                 return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
             }
             throw BrightspaceError.networkError(error.localizedDescription)
+        }
+    }
+
+    private func persistResponseCookies(from response: HTTPURLResponse, for url: URL) {
+        guard let headerFields = response.allHeaderFields as? [String: String] else { return }
+        let newCookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
+        guard !newCookies.isEmpty else { return }
+        for cookie in newCookies {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
+        let allCookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
+        if let baseURL = institutionBaseURL, let baseRequestURL = URL(string: baseURL) {
+            let baseCookies = HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []
+            var merged: [String: HTTPCookie] = [:]
+            for cookie in baseCookies { merged[cookie.name] = cookie }
+            for cookie in allCookies { merged[cookie.name] = cookie }
+            let mergedCookies = Array(merged.values)
+            let cookieProperties = mergedCookies.compactMap { $0.properties }
+            if let data = try? NSKeyedArchiver.archivedData(withRootObject: cookieProperties, requiringSecureCoding: false) {
+                database.saveCollection(data, forKey: cookieDataKey)
+            }
         }
     }
 
@@ -577,9 +615,9 @@ class BrightspaceService: NSObject {
             if error.isSessionError {
                 return false
             }
-            return true
+            return false
         } catch {
-            return true
+            return false
         }
     }
 
