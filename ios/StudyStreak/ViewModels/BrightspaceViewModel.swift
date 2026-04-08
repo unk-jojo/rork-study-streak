@@ -65,6 +65,9 @@ class BrightspaceViewModel {
         userProfile = service.savedUserProfile
         institutionURL = service.savedInstitutionURL ?? ""
         clientId = service.savedClientId ?? ""
+        if isSignedIn {
+            service.restoreSavedCookies()
+        }
     }
 
     var hasInstitutionURL: Bool {
@@ -124,8 +127,15 @@ class BrightspaceViewModel {
         showWebLogin = false
         signInError = nil
         sessionExpired = false
+        errorMessage = nil
         Task {
-            await loadInitialData()
+            let valid = await service.validateConnection()
+            if valid {
+                await loadInitialData()
+            } else {
+                try? await Task.sleep(for: .seconds(1))
+                await loadInitialData()
+            }
         }
     }
 
@@ -231,6 +241,7 @@ class BrightspaceViewModel {
         sessionExpired = false
         signInError = nil
         errorMessage = nil
+        service.restoreSavedCookies()
         startWebLogin()
     }
 
@@ -308,6 +319,12 @@ class BrightspaceViewModel {
     func refreshIfNeeded() async {
         guard isSignedIn, !isLoading, !isSyncing else { return }
         if let last = lastSyncedAt, Date().timeIntervalSince(last) < 300 { return }
+
+        let valid = await service.validateConnection()
+        if !valid {
+            handleSessionExpiry()
+            return
+        }
         await loadInitialData()
     }
 

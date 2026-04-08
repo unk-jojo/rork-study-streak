@@ -303,9 +303,45 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+
+        let loginCheckScript = WKUserScript(
+            source: """
+            (function() {
+                function checkD2LLogin() {
+                    var url = window.location.href.toLowerCase();
+                    var hasD2LNav = document.querySelector('.d2l-navigation, .d2l-minibar, [class*="d2l-navigation"], d2l-navigation, d2l-mini-bar, .d2l-body-standard, .d2l-page-main, #d2l_minibar, .d2l-branding-navigation-header-bar');
+                    var hasD2LBody = document.querySelector('.d2l-body, .d2l-typography, d2l-my-courses, d2l-organization-homepage');
+                    var hasD2LWidget = document.querySelector('.d2l-widget, .d2l-course-selector, .homepage-widget, .d2l-homepage');
+                    var isD2LPage = url.indexOf('/d2l/') !== -1;
+                    var loginIndicators = ['/d2l/login', '/d2l/lp/auth/login', 'login.d2l'];
+                    var isLogin = loginIndicators.some(function(p) { return url.indexOf(p) !== -1; });
+                    if ((hasD2LNav || hasD2LBody || hasD2LWidget) && isD2LPage && !isLogin) {
+                        window.webkit.messageHandlers.loginDetected.postMessage('authenticated');
+                    }
+                }
+                if (document.readyState === 'complete' || document.readyState === 'interactive') {
+                    setTimeout(checkD2LLogin, 500);
+                    setTimeout(checkD2LLogin, 1500);
+                    setTimeout(checkD2LLogin, 3000);
+                } else {
+                    document.addEventListener('DOMContentLoaded', function() {
+                        setTimeout(checkD2LLogin, 500);
+                        setTimeout(checkD2LLogin, 1500);
+                        setTimeout(checkD2LLogin, 3000);
+                    });
+                }
+            })();
+            """,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(loginCheckScript)
+        config.userContentController.add(context.coordinator, name: "loginDetected")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -335,6 +371,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             context.coordinator.lastRetryToken = retryToken
             context.coordinator.hasDetectedLogin = false
             context.coordinator.navigationCount = 0
+            context.coordinator.jsDetectedLogin = false
             loadURL(in: uiView)
         }
     }
@@ -356,9 +393,10 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         }
     }
 
-    class Coordinator: NSObject, WKNavigationDelegate {
+    class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let parent: BSWebViewRepresentable
         var hasDetectedLogin = false
+        var jsDetectedLogin = false
         var lastRetryToken: UUID?
         var progressObservation: NSKeyValueObservation?
         var titleObservation: NSKeyValueObservation?
@@ -371,6 +409,21 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         deinit {
             progressObservation?.invalidate()
             titleObservation?.invalidate()
+        }
+
+        nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "loginDetected" else { return }
+            Task { @MainActor in
+                guard !hasDetectedLogin else { return }
+                jsDetectedLogin = true
+                hasDetectedLogin = true
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    parent.loginDetected = true
+                }
+                if let webView = message.webView {
+                    extractAndSaveCookies(from: webView)
+                }
+            }
         }
 
         nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -390,7 +443,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 let urlString = url.absoluteString.lowercased()
 
                 let loginPages = [
-                    "/d2l/login", "/d2l/lp/auth/", "login.d2l",
+                    "/d2l/login", "/d2l/lp/auth/login", "login.d2l",
                     "saml", "saml2", "adfs", "shibboleth",
                     "cas/login", "idp/profile", "idp/authn",
                     "oauth2/authorize", "oauth2/v2.0/authorize",
@@ -403,15 +456,22 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                     "/wayf", "/discovery",
                     "auth0.com",
                     "login.windows.net",
-                    "sts.windows.net"
+                    "sts.windows.net",
+                    "login.live.com",
+                    "onelogin.com",
+                    "keycloak",
+                    "forgerock"
                 ]
                 let isOnLoginPage = loginPages.contains { urlString.contains($0) }
 
                 let homePaths = [
                     "/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/",
                     "/d2l/ep/", "/d2l/my", "/d2l/lp/navbars/",
-                    "/d2l/lp/ouHome/", "/d2l/minibar",
-                    "/d2l/le/discovery"
+                    "/d2l/lp/ouhome/", "/d2l/minibar",
+                    "/d2l/le/discovery", "/d2l/lp/homepage/",
+                    "/d2l/le/content/", "/d2l/lp/profile/",
+                    "/d2l/le/calendar", "/d2l/le/news/",
+                    "/d2l/common/"
                 ]
                 let isOnHome = homePaths.contains { urlString.contains($0) }
 
@@ -429,25 +489,13 @@ struct BSWebViewRepresentable: UIViewRepresentable {
 
         private func extractAndSaveCookies(from webView: WKWebView) {
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let relevantCookies = cookies.filter { cookie in
-                    let name = cookie.name.lowercased()
-                    return name.contains("d2l") || name.contains("session") || name.contains("auth") ||
-                           name.contains("bnes") || name.contains(".aspxauth") || name.contains("__requestverificationtoken") ||
-                           name.contains("saml") || name.contains("sso") || name.contains("token") ||
-                           name.contains("identity") || name.contains("csrf") || name.contains("xsrf") ||
-                           name.contains("okta") || name.contains("ping") || name.contains("_shibsession") ||
-                           name.contains("aspnet") || name.contains("msauth")
-                }
-
-                let cookiesToSave = relevantCookies.isEmpty ? cookies : relevantCookies
-
-                for cookie in cookiesToSave {
+                for cookie in cookies {
                     HTTPCookieStorage.shared.setCookie(cookie)
                 }
 
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(800))
-                    self.parent.onLoginSuccess(cookiesToSave)
+                    self.parent.onLoginSuccess(cookies)
                 }
             }
         }
@@ -484,8 +532,28 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
             if let url = navigationAction.request.url {
                 let scheme = url.scheme?.lowercased() ?? ""
-                if scheme != "https" && scheme != "http" && scheme != "about" && scheme != "blob" && scheme != "data" {
+                if scheme != "https" && scheme != "http" && scheme != "about" && scheme != "blob" && scheme != "data" && scheme != "javascript" {
                     return .cancel
+                }
+            }
+            return .allow
+        }
+
+        nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+            if let httpResponse = navigationResponse.response as? HTTPURLResponse {
+                let url = httpResponse.url?.absoluteString.lowercased() ?? ""
+                if httpResponse.statusCode >= 200 && httpResponse.statusCode < 400 {
+                    if url.contains("/d2l/api/") || url.contains("/d2l/lp/") {
+                        Task { @MainActor in
+                            if !hasDetectedLogin {
+                                hasDetectedLogin = true
+                                withAnimation(.easeInOut(duration: 0.3)) {
+                                    parent.loginDetected = true
+                                }
+                                extractAndSaveCookies(from: webView)
+                            }
+                        }
+                    }
                 }
             }
             return .allow
@@ -497,6 +565,13 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 return (.useCredential, URLCredential(trust: trust))
             }
             return (.performDefaultHandling, nil)
+        }
+
+        nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == false {
+                webView.load(navigationAction.request)
+            }
+            return nil
         }
     }
 }

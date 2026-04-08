@@ -113,7 +113,7 @@ class BrightspaceService: NSObject {
             cleaned = String(cleaned.dropLast())
         }
         if cleaned.hasSuffix("/d2l") {
-            cleaned = String(cleaned.dropLast(3))
+            cleaned = String(cleaned.dropLast(4))
         }
         return cleaned
     }
@@ -121,14 +121,6 @@ class BrightspaceService: NSObject {
     // MARK: - Cookie-Based Auth
 
     func saveCookieLogin(cookies: [HTTPCookie]) {
-        if let baseURL = institutionBaseURL, let url = URL(string: baseURL) {
-            if let existingCookies = HTTPCookieStorage.shared.cookies(for: url) {
-                for cookie in existingCookies {
-                    HTTPCookieStorage.shared.deleteCookie(cookie)
-                }
-            }
-        }
-
         for cookie in cookies {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
@@ -142,7 +134,7 @@ class BrightspaceService: NSObject {
         setAuthMode(.cookieSession)
     }
 
-    private func restoreSavedCookies() {
+    func restoreSavedCookies() {
         guard let data: Data = database.loadCollection(forKey: cookieDataKey, as: Data.self) else { return }
         guard let properties = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSDate.self, NSURL.self], from: data) as? [[HTTPCookiePropertyKey: Any]] else { return }
         for props in properties {
@@ -334,7 +326,17 @@ class BrightspaceService: NSObject {
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         request.httpShouldHandleCookies = true
 
-        if let cookies = HTTPCookieStorage.shared.cookies(for: requestURL) {
+        if let baseURL = institutionBaseURL, let baseRequestURL = URL(string: baseURL) {
+            let baseCookies = HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []
+            let targetCookies = HTTPCookieStorage.shared.cookies(for: requestURL) ?? []
+            var allCookies: [String: HTTPCookie] = [:]
+            for cookie in baseCookies { allCookies[cookie.name] = cookie }
+            for cookie in targetCookies { allCookies[cookie.name] = cookie }
+            let headers = HTTPCookie.requestHeaderFields(with: Array(allCookies.values))
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+        } else if let cookies = HTTPCookieStorage.shared.cookies(for: requestURL) {
             let headers = HTTPCookie.requestHeaderFields(with: cookies)
             for (key, value) in headers {
                 request.setValue(value, forHTTPHeaderField: key)
@@ -348,27 +350,38 @@ class BrightspaceService: NSObject {
             }
 
             if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
+                if retryCount < 1 {
+                    restoreSavedCookies()
+                    try await Task.sleep(for: .milliseconds(500))
+                    return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                }
                 database.setBool(false, forKey: "bs_cookie_logged_in")
                 throw BrightspaceError.sessionExpired
             }
 
             if httpResponse.statusCode == 302 || httpResponse.statusCode == 301 {
-                if let location = httpResponse.value(forHTTPHeaderField: "Location"),
-                   location.contains("/d2l/login") || location.contains("/d2l/lp/auth") ||
-                   location.contains("saml") || location.contains("adfs") ||
-                   location.contains("shibboleth") || location.contains("cas/login") ||
-                   location.contains("microsoftonline.com") || location.contains("login.microsoft.com") ||
-                   location.contains("okta.com") || location.contains("accounts.google.com") ||
-                   location.contains("pingfederate") || location.contains("idp/authn") {
-                    database.setBool(false, forKey: "bs_cookie_logged_in")
-                    throw BrightspaceError.sessionExpired
+                if let location = httpResponse.value(forHTTPHeaderField: "Location") {
+                    let loc = location.lowercased()
+                    let loginRedirects = [
+                        "/d2l/login", "/d2l/lp/auth",
+                        "saml", "adfs", "shibboleth", "cas/login",
+                        "microsoftonline.com", "login.microsoft.com",
+                        "okta.com", "accounts.google.com",
+                        "pingfederate", "idp/authn",
+                        "onelogin.com", "keycloak", "forgerock",
+                        "login.live.com"
+                    ]
+                    if loginRedirects.contains(where: { loc.contains($0) }) {
+                        database.setBool(false, forKey: "bs_cookie_logged_in")
+                        throw BrightspaceError.sessionExpired
+                    }
                 }
             }
 
             if let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type"),
                contentType.contains("text/html"),
                let html = String(data: data, encoding: .utf8),
-               (html.contains("/d2l/login") || html.contains("login-form") || html.contains("loginForm")),
+               (html.contains("/d2l/login") || html.contains("login-form") || html.contains("loginForm") || html.contains("d2l-login")),
                !url.contains("/d2l/login") {
                 database.setBool(false, forKey: "bs_cookie_logged_in")
                 throw BrightspaceError.sessionExpired
