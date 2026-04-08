@@ -69,6 +69,9 @@ class MusicViewModel {
     var isLoadingAlbumTracks: Bool = false
     var selectedAlbumDetail: AppleMusicLibraryAlbum?
 
+    var spotifyAlbumTracks: [SpotifyTrackResult] = []
+    var isLoadingSpotifyAlbumTracks: Bool = false
+
     var sleepTimerMinutes: Int? = nil
     var sleepTimerRemaining: TimeInterval = 0
     var isSleepTimerActive: Bool = false
@@ -258,6 +261,12 @@ class MusicViewModel {
         } else if let webURL = album.externalURL, let url = URL(string: webURL) {
             UIApplication.shared.open(url)
         }
+    }
+
+    func loadSpotifyAlbumTracks(_ album: SpotifyAlbumResult) async {
+        isLoadingSpotifyAlbumTracks = true
+        spotifyAlbumTracks = await musicService.fetchSpotifyAlbumTracks(albumID: album.id)
+        isLoadingSpotifyAlbumTracks = false
     }
 
     func loadAppleMusicRecommendations() async {

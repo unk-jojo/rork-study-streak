@@ -13,6 +13,7 @@ struct MusicView: View {
     @State private var showArtistDetail: AppleMusicLibraryArtist?
     @State private var selectedSpotifyCategoryForSheet: SpotifyCategoryResult?
     @State private var showAlbumDetail: AppleMusicLibraryAlbum?
+    @State private var selectedSpotifyAlbum: SpotifyAlbumResult?
 
     var body: some View {
         NavigationStack {
@@ -127,6 +128,11 @@ struct MusicView: View {
             }
             .sheet(item: $showAlbumDetail) { album in
                 AlbumDetailSheet(album: album, viewModel: viewModel)
+                    .presentationDetents([.medium, .large])
+                    .presentationContentInteraction(.scrolls)
+            }
+            .sheet(item: $selectedSpotifyAlbum) { album in
+                SpotifyAlbumDetailSheet(album: album, viewModel: viewModel)
                     .presentationDetents([.medium, .large])
                     .presentationContentInteraction(.scrolls)
             }
@@ -1331,7 +1337,7 @@ struct MusicView: View {
                 HStack(spacing: 14) {
                     ForEach(viewModel.spotifyNewReleases) { album in
                         SpotifyNewReleaseCard(album: album) {
-                            viewModel.openSpotifyAlbum(album)
+                            selectedSpotifyAlbum = album
                         }
                     }
                 }
@@ -3894,6 +3900,116 @@ private struct AlbumDetailSheet: View {
             }
             .task {
                 await viewModel.loadAlbumTracks(album)
+            }
+        }
+    }
+}
+
+private struct SpotifyAlbumDetailSheet: View {
+    let album: SpotifyAlbumResult
+    let viewModel: MusicViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    if let imageURL = album.imageURL, let url = URL(string: imageURL) {
+                        Color(.tertiarySystemFill)
+                            .frame(width: 220, height: 220)
+                            .overlay {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().aspectRatio(contentMode: .fill)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                            }
+                            .clipShape(.rect(cornerRadius: 20))
+                            .shadow(color: .green.opacity(0.2), radius: 20, y: 8)
+                    } else {
+                        RoundedRectangle(cornerRadius: 20)
+                            .fill(LinearGradient(colors: [.green.opacity(0.6), .green.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 220, height: 220)
+                            .overlay {
+                                Image(systemName: "square.stack")
+                                    .font(.system(size: 48))
+                                    .foregroundStyle(.white)
+                            }
+                    }
+
+                    VStack(spacing: 6) {
+                        Text(album.name)
+                            .font(.title3.bold())
+                            .multilineTextAlignment(.center)
+
+                        Text(album.artist)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            Text("\(album.totalTracks) tracks")
+                            if let date = album.releaseDate {
+                                Text("·")
+                                Text(date)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal)
+
+                    Button {
+                        viewModel.openSpotifyAlbum(album)
+                        dismiss()
+                    } label: {
+                        Label("Open in Spotify", systemImage: "arrow.up.right.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(.green.gradient)
+                            .clipShape(.rect(cornerRadius: 14))
+                    }
+                    .padding(.horizontal)
+
+                    if viewModel.isLoadingSpotifyAlbumTracks {
+                        ProgressView()
+                            .tint(.green)
+                            .padding(.vertical, 20)
+                    } else if !viewModel.spotifyAlbumTracks.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(viewModel.spotifyAlbumTracks.count) tracks")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .padding(.horizontal)
+
+                            ForEach(viewModel.spotifyAlbumTracks) { track in
+                                SpotifyTrackRow(
+                                    track: track,
+                                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
+                                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                                    onPlay: { viewModel.playSpotifyTrack(track) },
+                                    onOpen: { viewModel.openSpotifyTrack(track) }
+                                )
+                                .padding(.horizontal)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 24)
+            }
+            .navigationTitle("Album")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                await viewModel.loadSpotifyAlbumTracks(album)
             }
         }
     }

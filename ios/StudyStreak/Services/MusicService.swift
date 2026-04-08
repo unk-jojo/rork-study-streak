@@ -383,6 +383,39 @@ class MusicService {
         }
     }
 
+    func fetchSpotifyAlbumTracks(albumID: String) async -> [SpotifyTrackResult] {
+        guard let token = await getSpotifyToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/albums/\(albumID)?market=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyAlbumDetailResponse.self, from: data)
+
+            let albumName = decoded.name
+            let albumArtwork = decoded.images.first?.url
+
+            return decoded.tracks.items.map { track in
+                SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: albumName,
+                    artworkURL: albumArtwork,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
     func fetchSpotifyCategories() async -> [SpotifyCategoryResult] {
         guard let token = await getSpotifyToken() else { return [] }
 
@@ -1335,6 +1368,33 @@ nonisolated struct SpotifyAlbumItem: Codable, Sendable {
     let total_tracks: Int?
     let external_urls: SpotifyExternalURLs
     let uri: String
+}
+
+nonisolated struct SpotifyAlbumDetailResponse: Codable, Sendable {
+    let id: String
+    let name: String
+    let artists: [SpotifyArtist]
+    let images: [SpotifyImage]
+    let tracks: SpotifyAlbumTracksContainer
+    let release_date: String?
+    let total_tracks: Int?
+    let external_urls: SpotifyExternalURLs
+    let uri: String
+}
+
+nonisolated struct SpotifyAlbumTracksContainer: Codable, Sendable {
+    let items: [SpotifyAlbumTrackItem]
+}
+
+nonisolated struct SpotifyAlbumTrackItem: Codable, Sendable {
+    let id: String
+    let name: String
+    let artists: [SpotifyArtist]
+    let duration_ms: Int
+    let preview_url: String?
+    let uri: String
+    let external_urls: SpotifyExternalURLs
+    let track_number: Int?
 }
 
 nonisolated struct SpotifyCategoriesResponse: Codable, Sendable {
