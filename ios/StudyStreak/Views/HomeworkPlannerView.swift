@@ -13,7 +13,7 @@ struct HomeworkPlannerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 14) {
                     if let suggestion = viewModel.smartSuggestion {
                         smartInsightBanner(suggestion)
                     }
@@ -38,7 +38,9 @@ struct HomeworkPlannerView: View {
 
                     sortBar
 
-                    if let date = selectedWeekDate {
+                    if viewModel.assignments.isEmpty && viewModel.searchText.isEmpty {
+                        inlineEmptyState
+                    } else if let date = selectedWeekDate {
                         selectedDateAssignments(for: date)
                     } else {
                         groupedAssignmentsList
@@ -104,9 +106,7 @@ struct HomeworkPlannerView: View {
                 }
             }
             .overlay {
-                if viewModel.assignments.isEmpty && viewModel.searchText.isEmpty {
-                    emptyState
-                } else if viewModel.filteredAssignments.isEmpty && !viewModel.searchText.isEmpty {
+                if viewModel.filteredAssignments.isEmpty && !viewModel.searchText.isEmpty {
                     ContentUnavailableView.search(text: viewModel.searchText)
                 }
             }
@@ -183,9 +183,9 @@ struct HomeworkPlannerView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 18))
+        .clipShape(.rect(cornerRadius: 16))
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 12)
     }
@@ -208,30 +208,30 @@ struct HomeworkPlannerView: View {
                 }
             }
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 Text(dayOfWeek(date))
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(isSelected ? Color.white : isToday ? Color.orange : Color(.tertiaryLabel))
                     .textCase(.uppercase)
 
                 Text(dayNumber(date))
-                    .font(.system(size: 17, weight: isToday ? .heavy : .bold, design: .rounded))
+                    .font(.system(size: 16, weight: isToday ? .heavy : .bold, design: .rounded))
                     .foregroundStyle(isSelected ? .white : .primary)
 
                 HStack(spacing: 2) {
                     ForEach(0..<min(count, 3), id: \.self) { _ in
                         Circle()
                             .fill(dotColor)
-                            .frame(width: 4, height: 4)
+                            .frame(width: 3, height: 3)
                     }
                 }
-                .frame(height: 4)
+                .frame(height: 3)
                 .opacity(count > 0 ? 1 : 0)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(bgColor)
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(borderColor, lineWidth: 1.5)
@@ -856,40 +856,40 @@ struct HomeworkPlannerView: View {
         return m > 0 ? "\(h)h \(m)m" : "\(h)h"
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 24) {
+    private var inlineEmptyState: some View {
+        VStack(spacing: 16) {
             ZStack {
                 Circle()
                     .fill(Color.orange.opacity(0.08))
-                    .frame(width: 120, height: 120)
+                    .frame(width: 80, height: 80)
 
                 Circle()
                     .fill(Color.orange.opacity(0.12))
-                    .frame(width: 80, height: 80)
+                    .frame(width: 56, height: 56)
 
                 Image(systemName: "text.book.closed.fill")
-                    .font(.system(size: 36))
+                    .font(.system(size: 28))
                     .foregroundStyle(.orange)
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 Text("No Assignments Yet")
-                    .font(.title3.weight(.bold))
+                    .font(.subheadline.weight(.bold))
 
                 Text("Add your first assignment to start\ntracking your homework")
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     showAddAssignment = true
                 } label: {
                     Label("Add Manually", systemImage: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                         .background(.orange)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
@@ -899,16 +899,17 @@ struct HomeworkPlannerView: View {
                     showImportSheet = true
                 } label: {
                     Label("Import", systemImage: "arrow.down.doc")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                         .background(Color(.tertiarySystemFill))
                         .foregroundStyle(.primary)
                         .clipShape(Capsule())
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
     }
 
     private var celebrationOverlay: some View {
@@ -1187,7 +1188,7 @@ private struct HomeworkStatPill: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
     }
