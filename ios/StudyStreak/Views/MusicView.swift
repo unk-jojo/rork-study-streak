@@ -21,7 +21,7 @@ struct MusicView: View {
                         headerSection
                             .padding(.bottom, 20)
 
-                        if !viewModel.hasAnyConnection && !viewModel.musicService.hasSpotifyCredentials {
+                        if !viewModel.hasAnyConnection && !viewModel.musicService.hasSpotifyCredentials && !viewModel.spotifyAuth.isAuthenticated {
                             connectBanner
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 20)
@@ -73,7 +73,7 @@ struct MusicView: View {
                                     .fill(.pink)
                                     .frame(width: 7, height: 7)
                             }
-                            if viewModel.isSpotifyConnected || viewModel.musicService.hasSpotifyCredentials {
+                            if viewModel.spotifyAuth.isAuthenticated || viewModel.musicService.hasSpotifyCredentials {
                                 Circle()
                                     .fill(.green)
                                     .frame(width: 7, height: 7)
@@ -129,7 +129,10 @@ struct MusicView: View {
                     await viewModel.loadAppleMusicRecommendations()
                     await viewModel.loadAppleMusicLibrary()
                 }
-                if viewModel.musicService.hasSpotifyCredentials {
+                if viewModel.spotifyAuth.isAuthenticated {
+                    await viewModel.loadUserSpotifyData()
+                }
+                if viewModel.musicService.hasSpotifyCredentials || viewModel.spotifyAuth.isAuthenticated {
                     await viewModel.loadSpotifyPlaylists()
                     async let featured: () = viewModel.loadSpotifyFeatured()
                     async let releases: () = viewModel.loadSpotifyNewReleases()
@@ -934,15 +937,8 @@ struct MusicView: View {
 
     private var spotifyContent: some View {
         VStack(spacing: 16) {
-            if !viewModel.musicService.hasSpotifyCredentials {
-                ServiceConnectPrompt(
-                    icon: "waveform.circle.fill",
-                    title: "Spotify",
-                    subtitle: "Add your Spotify API credentials\nin project settings to enable search",
-                    color: .green,
-                    buttonLabel: "Learn More",
-                    buttonIcon: "info.circle"
-                ) {}
+            if !viewModel.musicService.hasSpotifyCredentials && !viewModel.spotifyAuth.isAuthenticated {
+                spotifyConnectAccountPrompt
             } else if viewModel.searchText.isEmpty {
                 spotifyBrowse
             } else if viewModel.musicService.isSearchingSpotify {
@@ -955,8 +951,88 @@ struct MusicView: View {
         }
     }
 
+    private var spotifyConnectAccountPrompt: some View {
+        VStack(spacing: 20) {
+            VStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(colors: [.green, .green.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 72, height: 72)
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.white)
+                }
+
+                Text("Connect Spotify")
+                    .font(.title3.bold())
+                Text("Sign in to access your playlists,\nsaved tracks, and personalized music")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            Button {
+                Task { await viewModel.authenticateSpotify() }
+            } label: {
+                HStack(spacing: 8) {
+                    if viewModel.spotifyAuth.isAuthenticating {
+                        ProgressView()
+                            .tint(.white)
+                    } else {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                    }
+                    Text(viewModel.spotifyAuth.isAuthenticating ? "Connecting..." : "Sign in with Spotify")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(.green.gradient)
+                .foregroundStyle(.white)
+                .clipShape(.rect(cornerRadius: 14))
+            }
+            .disabled(viewModel.spotifyAuth.isAuthenticating)
+
+            if let error = viewModel.spotifyAuth.authError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(24)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 20))
+    }
+
     private var spotifyBrowse: some View {
         VStack(spacing: 24) {
+            if viewModel.spotifyAuth.isAuthenticated {
+                spotifyUserAccountHeader
+            }
+
+            if viewModel.spotifyAuth.isAuthenticated && !viewModel.userSpotifyPlaylists.isEmpty {
+                spotifyUserPlaylistsSection
+            }
+
+            if viewModel.spotifyAuth.isAuthenticated && !viewModel.userRecentlyPlayed.isEmpty {
+                spotifyRecentlyPlayedSection
+            }
+
+            if viewModel.spotifyAuth.isAuthenticated && !viewModel.userTopTracks.isEmpty {
+                spotifyTopTracksSection
+            }
+
+            if viewModel.spotifyAuth.isAuthenticated && !viewModel.userSavedTracks.isEmpty {
+                spotifySavedTracksSection
+            }
+
+            if viewModel.spotifyAuth.isAuthenticated && (viewModel.isLoadingUserPlaylists || viewModel.isLoadingUserSavedTracks || viewModel.isLoadingUserRecentlyPlayed || viewModel.isLoadingUserTopTracks) {
+                ProgressView()
+                    .tint(.green)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+
             spotifyGenreChips
 
             if !viewModel.spotifyFeaturedPlaylists.isEmpty {
@@ -1003,6 +1079,171 @@ struct MusicView: View {
             }
 
             SearchPromptView(icon: "magnifyingglass", title: "Search Spotify", subtitle: "Find tracks from the Spotify catalog")
+        }
+    }
+
+    private var spotifyUserAccountHeader: some View {
+        HStack(spacing: 12) {
+            if let avatarURL = viewModel.spotifyAuth.userProfile?.avatarURL, let url = URL(string: avatarURL) {
+                Color(.tertiarySystemFill)
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image.resizable().aspectRatio(contentMode: .fill)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(.green.opacity(0.15))
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                    }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(viewModel.spotifyAuth.userProfile?.displayName ?? "Spotify User")
+                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 6, height: 6)
+                    Text("Connected")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if viewModel.spotifyAuth.userProfile?.isPremium == true {
+                        Text("PREMIUM")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.green.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+
+            Spacer()
+
+            Button {
+                Task { await viewModel.loadUserSpotifyData() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.green)
+                    .padding(8)
+                    .background(.green.opacity(0.1))
+                    .clipShape(Circle())
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
+    }
+
+    private var spotifyUserPlaylistsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "music.note.list")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("Your Playlists")
+                    .font(.headline)
+                Spacer()
+                Text("\(viewModel.userSpotifyPlaylists.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(viewModel.userSpotifyPlaylists.prefix(15)) { playlist in
+                        SpotifyDiscoverCard(playlist: playlist) {
+                            selectedSpotifyPlaylist = playlist
+                        }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 0)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var spotifyRecentlyPlayedSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "clock.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("Recently Played")
+                    .font(.headline)
+                Spacer()
+            }
+
+            ForEach(viewModel.userRecentlyPlayed.prefix(8)) { track in
+                SpotifyTrackRow(
+                    track: track,
+                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
+                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onOpen: { viewModel.openSpotifyTrack(track) }
+                )
+            }
+        }
+    }
+
+    private var spotifyTopTracksSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "flame.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("Your Top Tracks")
+                    .font(.headline)
+                Spacer()
+            }
+
+            ForEach(viewModel.userTopTracks.prefix(10)) { track in
+                SpotifyTrackRow(
+                    track: track,
+                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
+                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onOpen: { viewModel.openSpotifyTrack(track) }
+                )
+            }
+        }
+    }
+
+    private var spotifySavedTracksSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "heart.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("Liked Songs")
+                    .font(.headline)
+                Spacer()
+                Text("\(viewModel.userSavedTracks.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(viewModel.userSavedTracks.prefix(10)) { track in
+                SpotifyTrackRow(
+                    track: track,
+                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
+                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onOpen: { viewModel.openSpotifyTrack(track) }
+                )
+            }
         }
     }
 
@@ -3189,18 +3430,18 @@ private struct MusicConnectionSheet: View {
                         MusicServiceRow(
                             icon: "waveform.circle.fill",
                             name: "Spotify",
-                            description: viewModel.musicService.hasSpotifyCredentials
-                                ? (viewModel.isSpotifyConnected ? "Connected · Search & preview" : "API ready · Tap to connect")
-                                : "Add API credentials in settings",
+                            description: viewModel.spotifyAuth.isAuthenticated
+                                ? "Connected · \(viewModel.spotifyAuth.userProfile?.displayName ?? "Your account")"
+                                : "Sign in to access your playlists",
                             color: .green,
-                            isConnected: viewModel.isSpotifyConnected || viewModel.musicService.hasSpotifyCredentials,
+                            isConnected: viewModel.spotifyAuth.isAuthenticated,
                             isPreferred: viewModel.preferredService == .spotify,
-                            actionLabel: viewModel.isSpotifyConnected ? "Disconnect" : (viewModel.musicService.hasSpotifyCredentials ? "Connect" : "Setup")
+                            actionLabel: viewModel.spotifyAuth.isAuthenticated ? "Disconnect" : "Sign In"
                         ) {
-                            if viewModel.isSpotifyConnected {
+                            if viewModel.spotifyAuth.isAuthenticated {
                                 viewModel.disconnectSpotify()
-                            } else if viewModel.musicService.hasSpotifyCredentials {
-                                viewModel.connectSpotify()
+                            } else {
+                                Task { await viewModel.authenticateSpotify() }
                             }
                         }
                     }

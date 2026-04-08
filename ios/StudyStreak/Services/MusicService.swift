@@ -715,6 +715,10 @@ class MusicService {
     }
 
     func getSpotifyToken() async -> String? {
+        if let userToken = await SpotifyAuthService.shared.getValidToken() {
+            return userToken
+        }
+
         if let token = spotifyAccessToken, let expiry = spotifyTokenExpiry, Date() < expiry {
             return token
         }
@@ -746,6 +750,137 @@ class MusicService {
 
     var hasSpotifyCredentials: Bool {
         !spotifyClientID.isEmpty && !spotifyClientSecret.isEmpty
+    }
+
+    var hasSpotifyUserAuth: Bool {
+        SpotifyAuthService.shared.isAuthenticated
+    }
+
+    func fetchUserPlaylists() async -> [SpotifyPlaylistResult] {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/me/playlists?limit=50") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyUserPlaylistsResponse.self, from: data)
+
+            return decoded.items.compactMap { item -> SpotifyPlaylistResult? in
+                guard let item else { return nil }
+                return SpotifyPlaylistResult(
+                    id: item.id,
+                    name: item.name,
+                    description: item.description ?? "",
+                    imageURL: item.images.first?.url,
+                    ownerName: item.owner.display_name ?? "Unknown",
+                    trackCount: item.tracks.total,
+                    externalURL: item.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchUserSavedTracks() async -> [SpotifyTrackResult] {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/me/tracks?limit=50&market=US") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifySavedTracksResponse.self, from: data)
+
+            return decoded.items.compactMap { wrapper -> SpotifyTrackResult? in
+                let track = wrapper.track
+                let artworkURL = track.album.images.first?.url
+                return SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: track.album.name,
+                    artworkURL: artworkURL,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchUserRecentlyPlayed() async -> [SpotifyTrackResult] {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/recently-played?limit=30") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyRecentlyPlayedResponse.self, from: data)
+
+            var seen = Set<String>()
+            return decoded.items.compactMap { wrapper -> SpotifyTrackResult? in
+                let track = wrapper.track
+                guard !seen.contains(track.id) else { return nil }
+                seen.insert(track.id)
+                let artworkURL = track.album.images.first?.url
+                return SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: track.album.name,
+                    artworkURL: artworkURL,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func fetchUserTopTracks() async -> [SpotifyTrackResult] {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return [] }
+
+        guard let url = URL(string: "https://api.spotify.com/v1/me/top/tracks?limit=20&time_range=short_term") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(SpotifyTopTracksResponse.self, from: data)
+
+            return decoded.items.map { track in
+                let artworkURL = track.album.images.first?.url
+                return SpotifyTrackResult(
+                    id: track.id,
+                    title: track.name,
+                    artist: track.artists.map(\.name).joined(separator: ", "),
+                    albumName: track.album.name,
+                    artworkURL: artworkURL,
+                    durationMs: track.duration_ms,
+                    previewURL: track.preview_url,
+                    spotifyURI: track.uri,
+                    externalURL: track.external_urls.spotify
+                )
+            }
+        } catch {
+            return []
+        }
     }
 
     var currentEntryTitle: String? {
@@ -958,6 +1093,34 @@ nonisolated struct SpotifyCategoryItem: Codable, Sendable {
 
 nonisolated struct SpotifyCategoryPlaylistsResponse: Codable, Sendable {
     let playlists: SpotifyPlaylistsContainer
+}
+
+nonisolated struct SpotifyUserPlaylistsResponse: Codable, Sendable {
+    let items: [SpotifyPlaylistItem?]
+    let total: Int
+}
+
+nonisolated struct SpotifySavedTrackWrapper: Codable, Sendable {
+    let added_at: String?
+    let track: SpotifyTrackItem
+}
+
+nonisolated struct SpotifySavedTracksResponse: Codable, Sendable {
+    let items: [SpotifySavedTrackWrapper]
+    let total: Int
+}
+
+nonisolated struct SpotifyRecentlyPlayedWrapper: Codable, Sendable {
+    let track: SpotifyTrackItem
+    let played_at: String?
+}
+
+nonisolated struct SpotifyRecentlyPlayedResponse: Codable, Sendable {
+    let items: [SpotifyRecentlyPlayedWrapper]
+}
+
+nonisolated struct SpotifyTopTracksResponse: Codable, Sendable {
+    let items: [SpotifyTrackItem]
 }
 
 nonisolated struct AppleMusicLibraryPlaylist: Identifiable, Hashable, Sendable {

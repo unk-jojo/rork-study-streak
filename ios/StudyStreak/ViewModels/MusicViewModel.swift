@@ -35,6 +35,14 @@ class MusicViewModel {
     var spotifyCategoryPlaylists: [SpotifyPlaylistResult] = []
     var spotifyPlaylistTracks: [SpotifyTrackResult] = []
     var selectedSpotifyCategory: SpotifyCategoryResult?
+    var userSpotifyPlaylists: [SpotifyPlaylistResult] = []
+    var userSavedTracks: [SpotifyTrackResult] = []
+    var userRecentlyPlayed: [SpotifyTrackResult] = []
+    var userTopTracks: [SpotifyTrackResult] = []
+    var isLoadingUserPlaylists: Bool = false
+    var isLoadingUserSavedTracks: Bool = false
+    var isLoadingUserRecentlyPlayed: Bool = false
+    var isLoadingUserTopTracks: Bool = false
     var isLoadingSpotifyPlaylists: Bool = false
     var isLoadingSpotifyFeatured: Bool = false
     var isLoadingSpotifyNewReleases: Bool = false
@@ -71,6 +79,7 @@ class MusicViewModel {
 
     let musicService = MusicService()
     let spotifyPreviewPlayer = SpotifyPreviewPlayer()
+    let spotifyAuth = SpotifyAuthService.shared
 
     private let spotifyConnectedKey = "spotify_connected"
     private let favoritesKey = "music_favorite_ids"
@@ -129,7 +138,7 @@ class MusicViewModel {
     }
 
     var hasAnyConnection: Bool {
-        isAppleMusicAuthorized || isSpotifyConnected
+        isAppleMusicAuthorized || isSpotifyConnected || spotifyAuth.isAuthenticated
     }
 
     var formattedCurrentTime: String {
@@ -171,7 +180,7 @@ class MusicViewModel {
     }
 
     func loadSpotifyPlaylists() async {
-        guard musicService.hasSpotifyCredentials else { return }
+        guard musicService.hasSpotifyCredentials || spotifyAuth.isAuthenticated else { return }
         isLoadingSpotifyPlaylists = true
         spotifyPlaylists = await musicService.fetchSpotifyStudyPlaylists()
         isLoadingSpotifyPlaylists = false
@@ -182,21 +191,21 @@ class MusicViewModel {
     }
 
     func loadSpotifyFeatured() async {
-        guard musicService.hasSpotifyCredentials else { return }
+        guard musicService.hasSpotifyCredentials || spotifyAuth.isAuthenticated else { return }
         isLoadingSpotifyFeatured = true
         spotifyFeaturedPlaylists = await musicService.fetchSpotifyFeaturedPlaylists()
         isLoadingSpotifyFeatured = false
     }
 
     func loadSpotifyNewReleases() async {
-        guard musicService.hasSpotifyCredentials else { return }
+        guard musicService.hasSpotifyCredentials || spotifyAuth.isAuthenticated else { return }
         isLoadingSpotifyNewReleases = true
         spotifyNewReleases = await musicService.fetchSpotifyNewReleases()
         isLoadingSpotifyNewReleases = false
     }
 
     func loadSpotifyCategories() async {
-        guard musicService.hasSpotifyCredentials else { return }
+        guard musicService.hasSpotifyCredentials || spotifyAuth.isAuthenticated else { return }
         isLoadingSpotifyCategories = true
         spotifyCategories = await musicService.fetchSpotifyCategories()
         isLoadingSpotifyCategories = false
@@ -525,10 +534,63 @@ class MusicViewModel {
     func disconnectSpotify() {
         isSpotifyConnected = false
         database.setBool(false, forKey: spotifyConnectedKey)
+        spotifyAuth.logout()
+        userSpotifyPlaylists = []
+        userSavedTracks = []
+        userRecentlyPlayed = []
+        userTopTracks = []
         if preferredService == .spotify {
             preferredService = .appleMusic
             savePrefService()
         }
+    }
+
+    func authenticateSpotify() async {
+        await spotifyAuth.authenticate()
+        if spotifyAuth.isAuthenticated {
+            isSpotifyConnected = true
+            database.setBool(true, forKey: spotifyConnectedKey)
+            preferredService = .spotify
+            savePrefService()
+            await loadUserSpotifyData()
+        }
+    }
+
+    func loadUserSpotifyData() async {
+        guard spotifyAuth.isAuthenticated else { return }
+        async let playlists: () = loadUserPlaylists()
+        async let saved: () = loadUserSavedTracks()
+        async let recent: () = loadUserRecentlyPlayed()
+        async let top: () = loadUserTopTracks()
+        _ = await (playlists, saved, recent, top)
+    }
+
+    func loadUserPlaylists() async {
+        guard spotifyAuth.isAuthenticated else { return }
+        isLoadingUserPlaylists = true
+        userSpotifyPlaylists = await musicService.fetchUserPlaylists()
+        isLoadingUserPlaylists = false
+    }
+
+    func loadUserSavedTracks() async {
+        guard spotifyAuth.isAuthenticated else { return }
+        isLoadingUserSavedTracks = true
+        userSavedTracks = await musicService.fetchUserSavedTracks()
+        isLoadingUserSavedTracks = false
+    }
+
+    func loadUserRecentlyPlayed() async {
+        guard spotifyAuth.isAuthenticated else { return }
+        isLoadingUserRecentlyPlayed = true
+        userRecentlyPlayed = await musicService.fetchUserRecentlyPlayed()
+        isLoadingUserRecentlyPlayed = false
+    }
+
+    func loadUserTopTracks() async {
+        guard spotifyAuth.isAuthenticated else { return }
+        isLoadingUserTopTracks = true
+        userTopTracks = await musicService.fetchUserTopTracks()
+        isLoadingUserTopTracks = false
     }
 
     func setPreferredService(_ service: MusicServiceType) {
