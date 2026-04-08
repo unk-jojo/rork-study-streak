@@ -69,6 +69,8 @@ class MusicViewModel {
     var sleepTimerRemaining: TimeInterval = 0
     var isSleepTimerActive: Bool = false
     var volumeLevel: Float = 0.8
+    var playbackError: String?
+    var showPlaybackError: Bool = false
 
     nonisolated enum LibraryBrowseSection: String, CaseIterable, Sendable {
         case playlists = "Playlists"
@@ -250,13 +252,18 @@ class MusicViewModel {
 
     func playAllLibrarySongs(shuffle: Bool) async {
         spotifyPreviewPlayer.stop()
+        playbackError = nil
         currentTrackTitle = shuffle ? "Shuffled Library" : "Library"
         currentArtistName = "All Songs"
         currentArtworkURL = nil
         currentAlbumName = ""
-        isPlayingMusic = true
         await musicService.playAllLibrarySongs(shuffle: shuffle)
-        syncFromAppleMusicPlayer()
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
     }
 
     func loadArtistTopSongs(_ artist: AppleMusicLibraryArtist) async {
@@ -274,24 +281,34 @@ class MusicViewModel {
 
     func playLibraryPlaylist(_ playlist: AppleMusicLibraryPlaylist) async {
         spotifyPreviewPlayer.stop()
+        playbackError = nil
         currentTrackTitle = playlist.name
         currentArtistName = playlist.curatorName
         currentArtworkURL = playlist.artworkURL
         currentAlbumName = ""
-        isPlayingMusic = true
         await musicService.playLibraryPlaylist(id: playlist.id)
-        syncFromAppleMusicPlayer()
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
     }
 
     func playLibraryAlbum(_ album: AppleMusicLibraryAlbum) async {
         spotifyPreviewPlayer.stop()
+        playbackError = nil
         currentTrackTitle = album.title
         currentArtistName = album.artistName
         currentArtworkURL = album.artworkURL
         currentAlbumName = album.title
-        isPlayingMusic = true
         await musicService.playAlbum(id: album.id)
-        syncFromAppleMusicPlayer()
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
     }
 
     func loadAppleMusicPlaylistTracks(_ playlist: MusicPlaylistResult) async {
@@ -303,20 +320,26 @@ class MusicViewModel {
 
     func playAppleMusicPlaylist(_ playlist: MusicPlaylistResult) async {
         spotifyPreviewPlayer.stop()
+        playbackError = nil
         currentTrackTitle = playlist.name
         currentArtistName = playlist.curatorName
         currentArtworkURL = playlist.artworkURL
         currentAlbumName = ""
-        isPlayingMusic = true
 
         await musicService.playAppleMusicPlaylist(id: playlist.id)
-        syncFromAppleMusicPlayer()
+        if let error = musicService.lastPlaybackError {
+            showError(error)
+        } else {
+            isPlayingMusic = true
+            syncFromAppleMusicPlayer()
+        }
     }
 
     func playAppleMusicTrack(_ track: MusicTrackResult) async {
         guard let appleMusicID = track.appleMusicID else { return }
 
         spotifyPreviewPlayer.stop()
+        playbackError = nil
         currentTrackTitle = track.title
         currentArtistName = track.artist
         currentArtworkURL = track.artworkURL
@@ -324,42 +347,42 @@ class MusicViewModel {
 
         if track.isLibraryItem {
             await musicService.playLibrarySong(id: appleMusicID)
-            isPlayingMusic = true
-            syncFromAppleMusicPlayer()
-        } else {
-            do {
-                let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(appleMusicID))
-                let response = try await request.response()
-                guard let song = response.items.first else {
-                    await musicService.playLibrarySong(id: appleMusicID)
-                    isPlayingMusic = true
-                    syncFromAppleMusicPlayer()
-                    return
-                }
-
-                let player = ApplicationMusicPlayer.shared
-                player.queue = [song]
-                try await player.play()
+            if let error = musicService.lastPlaybackError {
+                showError(error)
+            } else {
                 isPlayingMusic = true
-                musicService.startProgressTracking()
-            } catch {
-                await musicService.playLibrarySong(id: appleMusicID)
+                syncFromAppleMusicPlayer()
+            }
+        } else {
+            await musicService.playCatalogSong(id: appleMusicID)
+            if let error = musicService.lastPlaybackError {
+                showError(error)
+            } else {
                 isPlayingMusic = true
                 syncFromAppleMusicPlayer()
             }
         }
     }
 
-    func playSpotifyPreview(_ track: SpotifyTrackResult) {
-        if let previewURL = track.previewURL {
-            ApplicationMusicPlayer.shared.pause()
-            musicService.stopProgressTracking()
-            currentTrackTitle = track.title
-            currentArtistName = track.artist
-            currentArtworkURL = track.artworkURL
-            currentAlbumName = track.albumName
+    func playSpotifyTrack(_ track: SpotifyTrackResult) {
+        playbackError = nil
+        ApplicationMusicPlayer.shared.pause()
+        musicService.stopProgressTracking()
+        currentTrackTitle = track.title
+        currentArtistName = track.artist
+        currentArtworkURL = track.artworkURL
+        currentAlbumName = track.albumName
+
+        if let previewURL = track.previewURL, !previewURL.isEmpty {
             isPlayingMusic = true
-            spotifyPreviewPlayer.play(trackID: track.id, previewURL: previewURL)
+            spotifyPreviewPlayer.play(
+                trackID: track.id,
+                previewURL: previewURL,
+                title: track.title,
+                artist: track.artist,
+                artworkURL: track.artworkURL,
+                album: track.albumName
+            )
         } else {
             openSpotifyTrack(track)
         }
@@ -650,6 +673,11 @@ class MusicViewModel {
         sleepTimerMinutes = nil
         sleepTimerRemaining = 0
         isSleepTimerActive = false
+    }
+
+    private func showError(_ message: String) {
+        playbackError = message
+        showPlaybackError = true
     }
 
     private func savePrefService() {

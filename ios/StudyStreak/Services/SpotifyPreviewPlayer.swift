@@ -5,27 +5,43 @@ class SpotifyPreviewPlayer {
     var isPlaying: Bool = false
     var currentTrackID: String?
     var playbackProgress: Double = 0
+    var lastError: String?
+    var currentTrackTitle: String?
+    var currentTrackArtist: String?
+    var currentTrackArtworkURL: String?
+    var currentTrackAlbum: String?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var errorObserver: NSObjectProtocol?
 
-    func play(trackID: String, previewURL: String) {
-        guard let url = URL(string: previewURL) else { return }
+    func play(trackID: String, previewURL: String, title: String? = nil, artist: String? = nil, artworkURL: String? = nil, album: String? = nil) {
+        guard let url = URL(string: previewURL) else {
+            lastError = "Invalid preview URL"
+            return
+        }
 
         stop()
+        lastError = nil
 
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
+            lastError = "Audio session error: \(error.localizedDescription)"
             return
         }
 
         let playerItem = AVPlayerItem(url: url)
         let newPlayer = AVPlayer(playerItem: playerItem)
+        newPlayer.automaticallyWaitsToMinimizeStalling = true
         player = newPlayer
         currentTrackID = trackID
+        currentTrackTitle = title
+        currentTrackArtist = artist
+        currentTrackArtworkURL = artworkURL
+        currentTrackAlbum = album
         isPlaying = true
         playbackProgress = 0
 
@@ -52,6 +68,18 @@ class SpotifyPreviewPlayer {
             }
         }
 
+        errorObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor [weak self] in
+                let err = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                self?.lastError = err?.localizedDescription ?? "Playback failed"
+                self?.stop()
+            }
+        }
+
         newPlayer.play()
     }
 
@@ -64,10 +92,18 @@ class SpotifyPreviewPlayer {
             NotificationCenter.default.removeObserver(endObs)
             endObserver = nil
         }
+        if let errObs = errorObserver {
+            NotificationCenter.default.removeObserver(errObs)
+            errorObserver = nil
+        }
         player?.pause()
         player = nil
         isPlaying = false
         currentTrackID = nil
+        currentTrackTitle = nil
+        currentTrackArtist = nil
+        currentTrackArtworkURL = nil
+        currentTrackAlbum = nil
         playbackProgress = 0
     }
 

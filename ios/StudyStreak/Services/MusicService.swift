@@ -1,5 +1,6 @@
 import Foundation
 import MusicKit
+import AVFoundation
 import Combine
 
 @Observable
@@ -20,13 +21,14 @@ class MusicService {
     var isLoadingLibrary: Bool = false
     var spotifyAccessToken: String?
     var spotifyTokenExpiry: Date?
+    var lastPlaybackError: String?
 
     var currentPlaybackTime: TimeInterval = 0
     var currentTrackDuration: TimeInterval = 0
     var playbackProgress: Double = 0
-    var appleMusicPlaybackStatus: MusicPlayer.PlaybackStatus = .stopped
-    var shuffleMode: MusicPlayer.ShuffleMode = .off
-    var repeatMode: MusicPlayer.RepeatMode = MusicPlayer.RepeatMode.none
+    var appleMusicPlaybackStatus: MusicKit.MusicPlayer.PlaybackStatus = .stopped
+    var shuffleMode: MusicKit.MusicPlayer.ShuffleMode = .off
+    var repeatMode: MusicKit.MusicPlayer.RepeatMode = MusicKit.MusicPlayer.RepeatMode.none
     var currentQueueEntry: ApplicationMusicPlayer.Queue.Entry?
     var queueTrackCount: Int = 0
 
@@ -35,11 +37,24 @@ class MusicService {
     private var progressTimer: Timer?
     private var stateObserver: AnyCancellable?
     private var queueObserver: AnyCancellable?
+    private var audioSessionConfigured: Bool = false
 
     init() {
         self.spotifyClientID = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_ID
         self.spotifyClientSecret = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_SECRET
         observePlaybackState()
+    }
+
+    private func configureAudioSession() {
+        guard !audioSessionConfigured else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            audioSessionConfigured = true
+        } catch {
+            lastPlaybackError = "Audio session error: \(error.localizedDescription)"
+        }
     }
 
     private func observePlaybackState() {
@@ -142,19 +157,30 @@ class MusicService {
     }
 
     func playAppleMusicPlaylist(id: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
         do {
             let request = MusicCatalogResourceRequest<MusicKit.Playlist>(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
-            guard let playlist = response.items.first else { return }
+            guard let playlist = response.items.first else {
+                lastPlaybackError = "Playlist not found in Apple Music catalog"
+                return
+            }
 
             let detailedPlaylist = try await playlist.with([.tracks])
-            guard let tracks = detailedPlaylist.tracks else { return }
+            guard let tracks = detailedPlaylist.tracks, !tracks.isEmpty else {
+                lastPlaybackError = "This playlist has no playable tracks"
+                return
+            }
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.prepareToPlay()
             try await player.play()
             startProgressTracking()
-        } catch {}
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
     }
 
     func fetchAppleMusicPlaylistTracks(id: String) async -> [MusicTrackResult] {
@@ -538,20 +564,31 @@ class MusicService {
     }
 
     func playLibraryPlaylist(id: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<MusicKit.Playlist>()
             request.filter(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
-            guard let playlist = response.items.first else { return }
+            guard let playlist = response.items.first else {
+                lastPlaybackError = "Playlist not found in your library"
+                return
+            }
 
             let detailedPlaylist = try await playlist.with([.tracks])
-            guard let tracks = detailedPlaylist.tracks else { return }
+            guard let tracks = detailedPlaylist.tracks, !tracks.isEmpty else {
+                lastPlaybackError = "This playlist has no playable tracks"
+                return
+            }
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.prepareToPlay()
             try await player.play()
             startProgressTracking()
-        } catch {}
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
     }
 
     func fetchLibraryPlaylistTracks(id: String) async -> [MusicTrackResult] {
@@ -618,35 +655,51 @@ class MusicService {
     }
 
     func playLibrarySong(id: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<Song>()
             request.filter(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
-            guard let song = response.items.first else { return }
+            guard let song = response.items.first else {
+                lastPlaybackError = "Song not found in your library"
+                return
+            }
 
             let player = ApplicationMusicPlayer.shared
             player.queue = [song]
+            try await player.prepareToPlay()
             try await player.play()
             startProgressTracking()
-        } catch {}
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
     }
 
     func playAllLibrarySongs(shuffle: Bool) async {
+        configureAudioSession()
+        lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<Song>()
             request.limit = 100
             request.sort(by: \.libraryAddedDate, ascending: false)
             let response = try await request.response()
-            guard !response.items.isEmpty else { return }
+            guard !response.items.isEmpty else {
+                lastPlaybackError = "No songs in your library"
+                return
+            }
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: response.items)
             if shuffle {
                 player.state.shuffleMode = .songs
             }
+            try await player.prepareToPlay()
             try await player.play()
             startProgressTracking()
-        } catch {}
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
     }
 
     func fetchLibraryArtists() async {
@@ -698,20 +751,31 @@ class MusicService {
     }
 
     func playAlbum(id: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<Album>()
             request.filter(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
-            guard let album = response.items.first else { return }
+            guard let album = response.items.first else {
+                lastPlaybackError = "Album not found in your library"
+                return
+            }
 
             let detailedAlbum = try await album.with([.tracks])
-            guard let tracks = detailedAlbum.tracks else { return }
+            guard let tracks = detailedAlbum.tracks, !tracks.isEmpty else {
+                lastPlaybackError = "This album has no playable tracks"
+                return
+            }
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
+            try await player.prepareToPlay()
             try await player.play()
             startProgressTracking()
-        } catch {}
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
     }
 
     func getSpotifyToken() async -> String? {
@@ -754,6 +818,41 @@ class MusicService {
 
     var hasSpotifyUserAuth: Bool {
         SpotifyAuthService.shared.isAuthenticated
+    }
+
+    func playCatalogSong(id: String) async {
+        configureAudioSession()
+        lastPlaybackError = nil
+        do {
+            let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+            let response = try await request.response()
+            guard let song = response.items.first else {
+                lastPlaybackError = "Track not found in Apple Music catalog"
+                return
+            }
+
+            let player = ApplicationMusicPlayer.shared
+            player.queue = [song]
+            try await player.prepareToPlay()
+            try await player.play()
+            startProgressTracking()
+        } catch {
+            lastPlaybackError = mapPlaybackError(error)
+        }
+    }
+
+    private func mapPlaybackError(_ error: Error) -> String {
+        let desc = error.localizedDescription.lowercased()
+        if desc.contains("subscription") || desc.contains("not subscribed") {
+            return "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
+        } else if desc.contains("network") || desc.contains("connection") {
+            return "No internet connection. Check your network and try again."
+        } else if desc.contains("not authorized") || desc.contains("permission") {
+            return "Music access not authorized. Enable it in Settings > Privacy > Media & Apple Music."
+        } else if desc.contains("queue") || desc.contains("empty") {
+            return "Unable to load tracks. Try again."
+        }
+        return "Playback failed: \(error.localizedDescription)"
     }
 
     func fetchUserPlaylists() async -> [SpotifyPlaylistResult] {

@@ -124,6 +124,11 @@ struct MusicView: View {
                     .presentationDetents([.medium, .large])
                     .presentationContentInteraction(.scrolls)
             }
+            .alert("Playback Error", isPresented: Bindable(viewModel).showPlaybackError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.playbackError ?? "An unknown error occurred")
+            }
             .task {
                 if viewModel.isAppleMusicAuthorized {
                     await viewModel.loadAppleMusicRecommendations()
@@ -1191,7 +1196,7 @@ struct MusicView: View {
                     track: track,
                     isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
                     progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
-                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onPlay: { viewModel.playSpotifyTrack(track) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
             }
@@ -1214,7 +1219,7 @@ struct MusicView: View {
                     track: track,
                     isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
                     progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
-                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onPlay: { viewModel.playSpotifyTrack(track) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
             }
@@ -1240,7 +1245,7 @@ struct MusicView: View {
                     track: track,
                     isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
                     progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
-                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onPlay: { viewModel.playSpotifyTrack(track) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
             }
@@ -1367,7 +1372,7 @@ struct MusicView: View {
                     track: track,
                     isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
                     progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
-                    onPlay: { viewModel.playSpotifyPreview(track) },
+                    onPlay: { viewModel.playSpotifyTrack(track) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
             }
@@ -1864,6 +1869,8 @@ private struct SpotifyTrackRow: View {
     let onPlay: () -> Void
     let onOpen: () -> Void
 
+    private var hasPreview: Bool { track.previewURL != nil && !(track.previewURL?.isEmpty ?? true) }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -1909,7 +1916,7 @@ private struct SpotifyTrackRow: View {
                     HStack(spacing: 4) {
                         Text(track.artist)
                             .lineLimit(1)
-                        if track.previewURL != nil {
+                        if hasPreview {
                             Text("· Preview")
                                 .foregroundStyle(.green)
                         }
@@ -1921,13 +1928,11 @@ private struct SpotifyTrackRow: View {
                 Spacer()
 
                 HStack(spacing: 10) {
-                    if track.previewURL != nil {
-                        Button(action: onPlay) {
-                            Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.green)
-                                .contentTransition(.symbolEffect(.replace))
-                        }
+                    Button(action: onPlay) {
+                        Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                            .contentTransition(.symbolEffect(.replace))
                     }
 
                     Button(action: onOpen) {
@@ -3225,7 +3230,7 @@ private struct SpotifyPlaylistDetailSheet: View {
                                     track: track,
                                     isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
                                     progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
-                                    onPlay: { viewModel.playSpotifyPreview(track) },
+                                    onPlay: { viewModel.playSpotifyTrack(track) },
                                     onOpen: { viewModel.openSpotifyTrack(track) }
                                 )
                                 .padding(.horizontal)
