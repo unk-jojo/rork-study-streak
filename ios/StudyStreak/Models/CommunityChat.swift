@@ -35,6 +35,32 @@ nonisolated struct CommunityChannel: Identifiable, Codable, Hashable, Sendable {
         case help = "Help"
         case social = "Social"
         case events = "Events"
+
+        var icon: String {
+            switch self {
+            case .general: return "bubble.left.and.bubble.right"
+            case .subjects: return "books.vertical"
+            case .help: return "questionmark.circle"
+            case .social: return "heart.circle"
+            case .events: return "calendar"
+            }
+        }
+    }
+}
+
+nonisolated struct OnlineUser: Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let emoji: String
+    let colorName: String
+    let activity: String?
+
+    init(id: UUID = UUID(), name: String, emoji: String, colorName: String = "blue", activity: String? = nil) {
+        self.id = id
+        self.name = name
+        self.emoji = emoji
+        self.colorName = colorName
+        self.activity = activity
     }
 }
 

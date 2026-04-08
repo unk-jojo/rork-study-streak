@@ -13,7 +13,6 @@ struct DirectChatView: View {
     @State private var typingTimer: Task<Void, Never>?
     @State private var replyingTo: DirectMessage?
     @State private var editingMessage: DirectMessage?
-    @State private var showEmojiPicker: Bool = false
     @FocusState private var isInputFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -131,7 +130,7 @@ struct DirectChatView: View {
 
                     inputBar
                 }
-                .background(Color(.systemBackground))
+                .background(Color(.secondarySystemGroupedBackground))
             }
             .background(Color(.systemGroupedBackground))
             .navigationBarTitleDisplayMode(.inline)
@@ -213,7 +212,10 @@ struct DirectChatView: View {
             Text("Today")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.tertiary)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Color(.tertiarySystemFill).opacity(0.5))
+                .clipShape(Capsule())
             Rectangle()
                 .fill(Color(.separator).opacity(0.5))
                 .frame(height: 0.5)
@@ -302,13 +304,6 @@ struct DirectChatView: View {
 
     private var inputBar: some View {
         HStack(spacing: 8) {
-            Button {
-            } label: {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-
             TextField("Message \(recipientName.components(separatedBy: " ").first ?? recipientName)...", text: $messageText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
@@ -339,6 +334,7 @@ struct DirectChatView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .disabled(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .sensoryFeedback(.impact(weight: .light), trigger: messages.count)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

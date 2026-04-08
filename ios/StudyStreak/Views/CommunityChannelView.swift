@@ -8,8 +8,8 @@ struct CommunityChannelView: View {
     @State private var showTypingIndicator: Bool = false
     @State private var typingTimer: Task<Void, Never>?
     @State private var editingMessage: CommunityMessage?
-    @State private var scrollPosition: String?
-    @State private var showScrollToBottom: Bool = false
+    @State private var showMemberSheet: Bool = false
+    @State private var showPinnedSheet: Bool = false
     @FocusState private var isInputFocused: Bool
 
     private let quickMessages = ["👋 Hey!", "📚 Studying now", "💪 Let's go!", "🤔 Need help", "☕ Break time", "🎯 On track!", "✅ Done!", "🙏 Thanks!"]
@@ -36,70 +36,12 @@ struct CommunityChannelView: View {
             }
 
             ZStack(alignment: .bottomTrailing) {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(Array(currentChannel.messages.enumerated()), id: \.element.id) { index, message in
-                            let showSender = shouldShowSender(at: index)
-                            let showTimestamp = shouldShowTimestamp(at: index)
+                messagesScrollView
 
-                            if showTimestamp {
-                                timestampDivider(for: message.timestamp)
-                            }
-
-                            CommunityBubble(
-                                message: message,
-                                accentColor: accentColor,
-                                reactionEmojis: reactionEmojis,
-                                showSenderInfo: showSender,
-                                onReact: { emoji in
-                                    viewModel.toggleReaction(channelId: channel.id, messageId: message.id, emoji: emoji)
-                                },
-                                onReply: {
-                                    withAnimation(.spring(duration: 0.25)) {
-                                        replyingTo = message
-                                    }
-                                    isInputFocused = true
-                                },
-                                onDelete: message.isCurrentUser ? {
-                                    withAnimation(.spring(duration: 0.25)) {
-                                        viewModel.deleteMessage(channelId: channel.id, messageId: message.id)
-                                    }
-                                } : nil,
-                                onEdit: message.isCurrentUser ? {
-                                    editingMessage = message
-                                    messageText = message.text
-                                    isInputFocused = true
-                                } : nil,
-                                onPin: {
-                                    viewModel.toggleMessagePin(channelId: channel.id, messageId: message.id)
-                                }
-                            )
-                            .id(message.id.uuidString)
-                        }
-
-                        if showTypingIndicator {
-                            typingIndicatorView
-                        }
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id("bottom")
-                    }
-                    .padding(.vertical, 12)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: currentChannel.messages.count) { _, _ in
-                    withAnimation(.spring(duration: 0.3)) {
-                        scrollPosition = "bottom"
-                    }
-                }
-
-                if showScrollToBottom {
+                if currentChannel.messages.count > 10 {
                     scrollToBottomButton
                         .padding(.trailing, 16)
                         .padding(.bottom, 8)
-                        .transition(.scale.combined(with: .opacity))
                 }
             }
 
@@ -122,37 +64,110 @@ struct CommunityChannelView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                HStack(spacing: 14) {
                     Button {
-                        viewModel.togglePin(channelId: channel.id)
+                        showMemberSheet = true
                     } label: {
-                        Label(
-                            currentChannel.isPinned ? "Unpin Channel" : "Pin Channel",
-                            systemImage: currentChannel.isPinned ? "pin.slash.fill" : "pin.fill"
-                        )
+                        Image(systemName: "person.2")
+                            .font(.subheadline)
                     }
 
-                    if !pinnedMessages.isEmpty {
+                    Menu {
                         Button {
+                            viewModel.togglePin(channelId: channel.id)
                         } label: {
-                            Label("\(pinnedMessages.count) Pinned Messages", systemImage: "pin.fill")
+                            Label(
+                                currentChannel.isPinned ? "Unpin Channel" : "Pin Channel",
+                                systemImage: currentChannel.isPinned ? "pin.slash.fill" : "pin.fill"
+                            )
                         }
-                    }
 
-                    Divider()
+                        if !pinnedMessages.isEmpty {
+                            Button {
+                                showPinnedSheet = true
+                            } label: {
+                                Label("\(pinnedMessages.count) Pinned Messages", systemImage: "pin.fill")
+                            }
+                        }
 
-                    Button(role: .destructive) {
+                        Divider()
+
+                        Button(role: .destructive) {
+                        } label: {
+                            Label("Mute Channel", systemImage: "bell.slash.fill")
+                        }
                     } label: {
-                        Label("Mute Channel", systemImage: "bell.slash.fill")
+                        Image(systemName: "ellipsis.circle")
+                            .font(.subheadline)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
                 }
             }
+        }
+        .sheet(isPresented: $showMemberSheet) {
+            memberSheet
+        }
+        .sheet(isPresented: $showPinnedSheet) {
+            pinnedMessagesSheet
         }
         .onAppear {
             viewModel.markAsRead(channelId: channel.id)
         }
+    }
+
+    private var messagesScrollView: some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(Array(currentChannel.messages.enumerated()), id: \.element.id) { index, message in
+                    let showSender = shouldShowSender(at: index)
+                    let showTimestamp = shouldShowTimestamp(at: index)
+
+                    if showTimestamp {
+                        timestampDivider(for: message.timestamp)
+                    }
+
+                    CommunityBubble(
+                        message: message,
+                        accentColor: accentColor,
+                        reactionEmojis: reactionEmojis,
+                        showSenderInfo: showSender,
+                        onReact: { emoji in
+                            viewModel.toggleReaction(channelId: channel.id, messageId: message.id, emoji: emoji)
+                        },
+                        onReply: {
+                            withAnimation(.spring(duration: 0.25)) {
+                                replyingTo = message
+                            }
+                            isInputFocused = true
+                        },
+                        onDelete: message.isCurrentUser ? {
+                            withAnimation(.spring(duration: 0.25)) {
+                                viewModel.deleteMessage(channelId: channel.id, messageId: message.id)
+                            }
+                        } : nil,
+                        onEdit: message.isCurrentUser ? {
+                            editingMessage = message
+                            messageText = message.text
+                            isInputFocused = true
+                        } : nil,
+                        onPin: {
+                            viewModel.toggleMessagePin(channelId: channel.id, messageId: message.id)
+                        }
+                    )
+                    .id(message.id.uuidString)
+                }
+
+                if showTypingIndicator {
+                    typingIndicatorView
+                }
+
+                Color.clear
+                    .frame(height: 1)
+                    .id("bottom")
+            }
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .defaultScrollAnchor(.bottom)
     }
 
     private func shouldShowSender(at index: Int) -> Bool {
@@ -182,12 +197,16 @@ struct CommunityChannelView: View {
             Text(date, format: .dateTime.hour().minute())
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.tertiary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color(.tertiarySystemFill).opacity(0.5))
+                .clipShape(Capsule())
             Rectangle()
                 .fill(Color(.separator).opacity(0.3))
                 .frame(height: 0.5)
         }
         .padding(.horizontal, 40)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 
     private var channelInfoBar: some View {
@@ -199,12 +218,10 @@ struct CommunityChannelView: View {
                 .background(accentColor.gradient)
                 .clipShape(.rect(cornerRadius: 7))
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(channel.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            Text(channel.description)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Spacer()
 
@@ -227,31 +244,35 @@ struct CommunityChannelView: View {
     }
 
     private var pinnedMessagesBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "pin.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(accentColor)
-                .rotationEffect(.degrees(45))
+        Button {
+            showPinnedSheet = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(accentColor)
+                    .rotationEffect(.degrees(45))
 
-            if let lastPinned = pinnedMessages.last {
-                Text("\(lastPinned.senderName): \(lastPinned.text)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if let lastPinned = pinnedMessages.last {
+                    Text("\(lastPinned.senderName): \(lastPinned.text)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Text("\(pinnedMessages.count)")
+                    .font(.system(size: 9).bold())
+                    .foregroundStyle(.white)
+                    .frame(width: 16, height: 16)
+                    .background(accentColor)
+                    .clipShape(Circle())
             }
-
-            Spacer()
-
-            Text("\(pinnedMessages.count)")
-                .font(.system(size: 9).bold())
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(accentColor)
-                .clipShape(Circle())
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(accentColor.opacity(0.06))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(accentColor.opacity(0.06))
     }
 
     private var typingIndicatorView: some View {
@@ -274,9 +295,6 @@ struct CommunityChannelView: View {
 
     private var scrollToBottomButton: some View {
         Button {
-            withAnimation(.spring(duration: 0.3)) {
-                scrollPosition = "bottom"
-            }
         } label: {
             Image(systemName: "chevron.down")
                 .font(.caption.bold())
@@ -384,13 +402,6 @@ struct CommunityChannelView: View {
 
     private var chatInputBar: some View {
         HStack(spacing: 8) {
-            Button {
-            } label: {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-
             TextField("Message #\(channel.name)...", text: $messageText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
@@ -438,6 +449,105 @@ struct CommunityChannelView: View {
             }
         }
     }
+
+    private var memberSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(CommunityChatViewModel.sampleOnlineUsers) { user in
+                        HStack(spacing: 12) {
+                            ZStack(alignment: .bottomTrailing) {
+                                Text(user.emoji)
+                                    .font(.title3)
+                                    .frame(width: 40, height: 40)
+                                    .background(Color.fromName(user.colorName).opacity(0.1))
+                                    .clipShape(Circle())
+
+                                Circle()
+                                    .fill(.green)
+                                    .frame(width: 10, height: 10)
+                                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(user.name)
+                                    .font(.subheadline.weight(.medium))
+                                if let activity = user.activity {
+                                    Text(activity)
+                                        .font(.caption)
+                                        .foregroundStyle(Color.fromName(user.colorName))
+                                } else {
+                                    Text("Online")
+                                        .font(.caption)
+                                        .foregroundStyle(.green)
+                                }
+                            }
+
+                            Spacer()
+
+                            if let activity = user.activity {
+                                Text(activity)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color(.tertiarySystemFill))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Online — \(viewModel.onlineUsersCount)")
+                }
+            }
+            .navigationTitle("Members")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        showMemberSheet = false
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var pinnedMessagesSheet: some View {
+        NavigationStack {
+            List {
+                ForEach(pinnedMessages) { message in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(message.senderEmoji)
+                                .font(.caption)
+                            Text(message.senderName)
+                                .font(.caption.bold())
+                            Spacer()
+                            Text(message.timestamp, style: .relative)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(message.text)
+                            .font(.subheadline)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("Pinned Messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        showPinnedSheet = false
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
 }
 
 private struct TypingDotsView: View {
@@ -453,9 +563,6 @@ private struct TypingDotsView: View {
             }
         }
         .onAppear {
-            withAnimation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true)) {
-                phase = 0
-            }
             Task {
                 while !Task.isCancelled {
                     for i in 0..<3 {

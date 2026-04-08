@@ -7,6 +7,7 @@ class CommunityChatViewModel {
     var selectedCategory: CommunityChannel.ChannelCategory?
     var onlineUsersCount: Int = 147
     var totalMembers: Int = 2340
+    var onlineUsers: [OnlineUser] = []
 
     private let channelsKey = "community_channels"
     private let database = DatabaseService.shared
@@ -42,6 +43,18 @@ class CommunityChatViewModel {
         if channels.isEmpty {
             channels = Self.sampleChannels
             saveChannels()
+        }
+        onlineUsers = Self.sampleOnlineUsers
+        simulateOnlineActivity()
+    }
+
+    private func simulateOnlineActivity() {
+        Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Double.random(in: 8...15)))
+                let delta = Int.random(in: -3...5)
+                onlineUsersCount = max(80, min(300, onlineUsersCount + delta))
+            }
         }
     }
 
@@ -352,5 +365,18 @@ class CommunityChatViewModel {
                 CommunityMessage(senderName: "Alex Chen", senderEmoji: "🧑‍💻", senderBadge: "🔥", text: "Virtual study hall tonight at 8 PM EST! Everyone welcome 🏠", timestamp: Date().addingTimeInterval(-3600), reactions: [CommunityReaction(emoji: "✅", count: 23), CommunityReaction(emoji: "🙋", count: 15)]),
             ]
         ),
+    ]
+
+    static let sampleOnlineUsers: [OnlineUser] = [
+        OnlineUser(name: "Alex Chen", emoji: "🧑‍💻", colorName: "blue", activity: "Studying"),
+        OnlineUser(name: "Sarah Kim", emoji: "👩‍🔬", colorName: "purple", activity: "Chemistry"),
+        OnlineUser(name: "Marcus R.", emoji: "📚", colorName: "orange", activity: "Calculus"),
+        OnlineUser(name: "Priya P.", emoji: "🎯", colorName: "green"),
+        OnlineUser(name: "Emily Z.", emoji: "⚗️", colorName: "red", activity: "Lab Report"),
+        OnlineUser(name: "Ryan N.", emoji: "👨‍💻", colorName: "indigo", activity: "Coding"),
+        OnlineUser(name: "Grace Li", emoji: "🖥️", colorName: "teal"),
+        OnlineUser(name: "Olivia B.", emoji: "✍️", colorName: "pink", activity: "Essay"),
+        OnlineUser(name: "David P.", emoji: "🔭", colorName: "cyan"),
+        OnlineUser(name: "Sophia D.", emoji: "🎭", colorName: "yellow", activity: "Theater"),
     ]
 }
