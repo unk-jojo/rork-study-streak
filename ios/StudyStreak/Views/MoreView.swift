@@ -265,6 +265,12 @@ struct MoreView: View {
         VStack(alignment: .leading, spacing: 12) {
             MoreSectionHeader(title: localization.localized("more.social"), icon: "person.2.fill", color: .blue)
 
+            NavigationLink {
+                CommunityChatView()
+            } label: {
+                CommunityBannerCard()
+            }
+
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 NavigationLink {
                     StudyWithFriendsView()
@@ -568,6 +574,66 @@ private struct MoreListNavLink<Destination: View>: View {
 private struct MoreListDivider: View {
     var body: some View {
         Divider().padding(.leading, 60)
+    }
+}
+
+private struct CommunityBannerCard: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.orange, .pink],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 44, height: 44)
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("Community Chat")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 6, height: 6)
+                        Text("Live")
+                            .font(.system(size: 9).bold())
+                            .foregroundStyle(.green)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.green.opacity(0.1))
+                    .clipShape(Capsule())
+                }
+                Text("Chat with students worldwide")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [.orange.opacity(0.06), .pink.opacity(0.04)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 16))
     }
 }
 
