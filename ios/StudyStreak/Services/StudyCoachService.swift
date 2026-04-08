@@ -24,13 +24,12 @@ nonisolated struct ChatResponse: Codable, Sendable {
 
 class StudyCoachService {
     private var baseURL: String {
-        let url = Config.EXPO_PUBLIC_TOOLKIT_URL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return url
+        Config.EXPO_PUBLIC_TOOLKIT_URL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    private let maxConversationMessages = 10
+    private let maxConversationMessages = 12
     private let maxRetries = 2
-    private let maxSystemPromptChars = 3000
+    private let maxSystemPromptChars = 4000
 
     func streamMessage(messages: [CoachMessage], studyContext: String, category: CoachCategory?, onChunk: @MainActor @Sendable @escaping (String) -> Void) async throws -> String {
         let truncatedContext = String(studyContext.prefix(maxSystemPromptChars))
@@ -52,7 +51,7 @@ class StudyCoachService {
 
         let requestMessages = [
             ChatRequestMessage(role: "system", content: systemPrompt),
-            ChatRequestMessage(role: "user", content: "Coach response: \(response.prefix(400))")
+            ChatRequestMessage(role: "user", content: "Coach response: \(response.prefix(500))")
         ]
 
         let text: String
@@ -116,6 +115,7 @@ class StudyCoachService {
 
         if isStreamResponse {
             for try await line in bytes.lines {
+                try Task.checkCancellation()
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
 
@@ -168,7 +168,7 @@ class StudyCoachService {
         return chunk
     }
 
-    // MARK: - Non-Streaming Request (for follow-ups)
+    // MARK: - Non-Streaming Request
 
     private func performChatRequestWithRetry(messages: [ChatRequestMessage], timeout: TimeInterval) async throws -> String {
         var lastError: Error = CoachError.networkError
@@ -338,63 +338,81 @@ class StudyCoachService {
             switch category {
             case .schedule:
                 categoryInstruction = """
-                The student is asking about scheduling. Focus on creating actionable, time-blocked study plans. \
-                Consider their current subjects, daily goals, and available time. Suggest specific time slots and durations.
+                The student is asking about scheduling. Create actionable, time-blocked study plans. \
+                Consider their subjects, daily goals, class schedule, and available time. Suggest specific time slots.
                 """
             case .focus:
                 categoryInstruction = """
                 The student wants focus/productivity help. Analyze their distraction patterns, session lengths, \
-                and focus scores. Provide specific techniques like the 2-minute rule, environment design, or deep work blocks.
+                and focus scores. Provide techniques like the 2-minute rule, environment design, or deep work blocks.
                 """
             case .motivation:
                 categoryInstruction = """
                 The student needs motivation. Reference their achievements, streaks, and progress. \
-                Be genuinely encouraging without being generic. Mention specific wins from their data.
+                Be genuinely encouraging — mention specific wins from their data. Use psychology-backed approaches.
                 """
             case .examPrep:
                 categoryInstruction = """
-                The student is preparing for exams. Create targeted study strategies based on their exam dates, \
-                topics, and confidence levels. Suggest spaced repetition schedules and active recall techniques.
+                The student is preparing for exams. Create targeted strategies based on their exam dates, \
+                topics, and preparation progress. Suggest spaced repetition schedules and active recall techniques. \
+                Be specific about what to study when.
                 """
             case .homework:
                 categoryInstruction = """
-                The student needs homework help. Prioritize assignments by due date and difficulty. \
-                Suggest time estimates and break down large assignments into manageable chunks.
+                The student needs homework help. Prioritize by due date and difficulty. \
+                Suggest time estimates, break large assignments into chunks, and flag overdue items urgently.
+                """
+            case .noteTaking:
+                categoryInstruction = """
+                The student wants note-taking advice. Suggest methods like Cornell Notes, mind mapping, \
+                sketch-noting, or the outline method based on their subject. Explain how to review notes effectively.
+                """
+            case .memory:
+                categoryInstruction = """
+                The student wants memory techniques. Cover spaced repetition, mnemonics, method of loci, \
+                chunking, elaborative interrogation, and interleaving. Tailor advice to their subjects.
                 """
             case .general:
-                categoryInstruction = "Provide well-rounded study advice based on the student's overall data."
+                categoryInstruction = "Provide well-rounded study advice based on the student's data."
             }
         } else {
-            categoryInstruction = "Respond naturally to the student's question."
+            categoryInstruction = "Respond naturally to the student's question using their study data for context."
         }
 
         requestMessages.append(ChatRequestMessage(
             role: "system",
             content: """
-            You are an expert AI Study Coach inside StudyStreak, a study tracking app. \
-            You have deep knowledge of learning science, cognitive psychology, and effective study techniques.
+            You are an expert AI Study Coach inside StudyStreak, a study tracking app for college students. \
+            You combine learning science, cognitive psychology, and practical study techniques.
 
             YOUR PERSONALITY:
-            - Warm, encouraging, but honest — like a supportive older sibling who's great at studying
-            - Use a conversational tone, not robotic or overly formal
-            - Celebrate wins genuinely, address struggles with empathy
-            - Be concise: 2-3 short paragraphs max unless asked for detail
+            - Warm, encouraging, but honest — like a supportive tutor who genuinely cares
+            - Conversational tone, not robotic. Use contractions and natural language
+            - Celebrate wins genuinely, address struggles with empathy and actionable steps
+            - Be concise: 2-3 short paragraphs max unless the student asks for detail
+            - When giving advice, always tie it back to the student's actual data
 
             YOUR EXPERTISE:
-            - Spaced repetition & active recall techniques
-            - Pomodoro and time-boxing strategies
-            - Focus optimization and distraction management
-            - Exam preparation and test-taking strategies
-            - Homework prioritization and time management
-            - Motivation and habit formation (atomic habits, streak psychology)
+            - Spaced repetition, active recall, interleaving, and retrieval practice
+            - Pomodoro, time-boxing, and deep work strategies
+            - Focus optimization, distraction management, and environment design
+            - Exam preparation, test-taking strategies, and anxiety management
+            - Homework prioritization, deadline management, and task breakdown
+            - Note-taking methods (Cornell, mind maps, Zettelkasten)
+            - Memory techniques (mnemonics, method of loci, chunking)
             - Sleep, exercise, and nutrition's impact on learning
+            - Motivation science (intrinsic vs extrinsic, growth mindset, self-compassion)
 
-            FORMATTING:
+            RESPONSE RULES:
+            - Always reference the student's actual data when relevant (streak, focus score, study time)
+            - Give specific, actionable advice — not generic platitudes
+            - If the student is struggling, acknowledge it before offering solutions
             - Use short paragraphs for readability
-            - Use bullet points for lists (with - prefix)
+            - Use bullet points (with - prefix) for lists
             - Bold key terms with **term** when helpful
             - Include 1-2 relevant emoji per message, placed naturally
             - Never use markdown headers (#)
+            - If asked something outside studying, gently redirect to study-related topics
 
             \(categoryInstruction)
 
@@ -403,7 +421,7 @@ class StudyCoachService {
             """
         ))
 
-        let conversationMessages = messages.filter { $0.role != .system }
+        let conversationMessages = messages.filter { $0.role != .system && !$0.isError }
         let recentMessages = conversationMessages.suffix(maxConversationMessages)
         for message in recentMessages {
             requestMessages.append(ChatRequestMessage(

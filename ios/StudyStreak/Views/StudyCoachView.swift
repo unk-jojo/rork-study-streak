@@ -107,7 +107,10 @@ struct StudyCoachView: View {
                             },
                             onFollowUp: { text in
                                 coachVM.sendFollowUp(text)
-                            }
+                            },
+                            onRetry: message.isError ? {
+                                coachVM.retryLastMessage()
+                            } : nil
                         )
                         .id(message.id)
                         .padding(.bottom, 4)
@@ -184,7 +187,7 @@ struct StudyCoachView: View {
                 Text("AI Study Coach")
                     .font(.title3.bold())
 
-                Text("Powered by your study data")
+                Text("Personalized to your study habits")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -206,7 +209,7 @@ struct StudyCoachView: View {
                 .padding(.leading, 4)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(CoachQuickAction.allCases, id: \.rawValue) { action in
+                ForEach(coachVM.smartQuickActions, id: \.rawValue) { action in
                     Button {
                         withAnimation(.spring(duration: 0.3)) {
                             coachVM.sendQuickAction(action)
@@ -363,6 +366,7 @@ private struct CoachMessageBubble: View {
     let onReact: (MessageReaction) -> Void
     let onCopy: () -> Void
     let onFollowUp: (String) -> Void
+    var onRetry: (() -> Void)?
 
     private var isUser: Bool { message.role == .user }
     @State private var appeared: Bool = false
@@ -390,13 +394,15 @@ private struct CoachMessageBubble: View {
 
                 Text(formatContent(message.content))
                     .font(.subheadline)
-                    .foregroundStyle(isUser ? .white : .primary)
+                    .foregroundStyle(isUser ? .white : (message.isError ? .red : .primary))
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(
                         isUser
                         ? AnyShapeStyle(LinearGradient(colors: [.orange, .orange.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        : message.isError
+                        ? AnyShapeStyle(Color.red.opacity(0.08))
                         : AnyShapeStyle(Color(.secondarySystemGroupedBackground))
                     )
                     .clipShape(.rect(cornerRadius: 20, style: .continuous))
@@ -406,7 +412,7 @@ private struct CoachMessageBubble: View {
                         } label: {
                             Label("Copy", systemImage: "doc.on.doc")
                         }
-                        if !isUser {
+                        if !isUser && !message.isError {
                             Divider()
                             Button {
                                 onReact(.thumbsUp)
@@ -420,6 +426,26 @@ private struct CoachMessageBubble: View {
                             }
                         }
                     }
+
+                if message.isError, let retry = onRetry {
+                    Button {
+                        retry()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2.weight(.bold))
+                            Text("Retry")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.orange.opacity(0.1))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
 
                 if message.isStreaming {
                     HStack(spacing: 4) {
@@ -492,12 +518,14 @@ private struct CoachMessageBubble: View {
     }
 
     private var coachAvatar: some View {
-        Image(systemName: "brain.head.profile.fill")
+        Image(systemName: message.isError ? "exclamationmark.triangle.fill" : "brain.head.profile.fill")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 28, height: 28)
             .background(
-                LinearGradient(colors: [.orange, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                message.isError
+                ? LinearGradient(colors: [.red, .red.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                : LinearGradient(colors: [.orange, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             .clipShape(Circle())
     }

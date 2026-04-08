@@ -16,6 +16,7 @@ class StudyCoachViewModel {
     var conversations: [SavedConversation] = []
     var currentConversationId: UUID = UUID()
     var streamingText: String = ""
+    var smartQuickActions: [CoachQuickAction] = CoachQuickAction.allCases.map { $0 }
 
     private let service = StudyCoachService()
     private var studyViewModel: StudyViewModel?
@@ -33,23 +34,49 @@ class StudyCoachViewModel {
         if messages.isEmpty {
             addWelcomeMessage()
         }
+        updateSmartActions()
         Task { await loadConversationsList() }
+    }
+
+    private func updateSmartActions() {
+        let streak = studyViewModel?.currentStreak ?? 0
+        let todayMin = studyViewModel?.todayTotalMinutes ?? 0
+        let hasExams = !(examViewModel?.upcomingExams.isEmpty ?? true)
+        let hasOverdue = homeworkViewModel?.assignments.contains(where: { !$0.isCompleted && $0.isOverdue }) ?? false
+        let hour = Calendar.current.component(.hour, from: Date())
+        smartQuickActions = CoachQuickAction.smartActions(streak: streak, todayMinutes: todayMin, hasExams: hasExams, hasOverdueHW: hasOverdue, hour: hour)
     }
 
     private func addWelcomeMessage() {
         let greeting = greetingForTimeOfDay()
-        let streakInfo = studyViewModel.map { $0.currentStreak > 0 ? " You're on a **\($0.currentStreak)-day streak** — nice!" : "" } ?? ""
-        let focusInfo = studyViewModel.map { vm -> String in
+        var parts: [String] = [greeting]
+
+        if let vm = studyViewModel {
+            if vm.currentStreak > 0 {
+                parts.append("You're on a **\(vm.currentStreak)-day streak** — nice!")
+            }
             let mins = vm.todayTotalMinutes
             if mins > 0 {
-                return " You've studied **\(String(format: "%.0f", mins)) minutes** today."
+                parts.append("You've studied **\(String(format: "%.0f", mins)) minutes** today.")
             }
-            return ""
-        } ?? ""
+        }
+
+        if let examVM = examViewModel, let next = examVM.upcomingExams.first, next.daysUntil <= 7 {
+            parts.append("Heads up — **\(next.title)** is in \(next.daysUntil) day\(next.daysUntil == 1 ? "" : "s").")
+        }
+
+        if let hwVM = homeworkViewModel {
+            let overdue = hwVM.assignments.filter { !$0.isCompleted && $0.isOverdue }.count
+            if overdue > 0 {
+                parts.append("You have **\(overdue) overdue** assignment\(overdue == 1 ? "" : "s") — let's tackle that.")
+            }
+        }
+
+        parts.append("What can I help you with? 🎯")
 
         messages.append(CoachMessage(
             role: .assistant,
-            content: "\(greeting)\(streakInfo)\(focusInfo) I'm your AI Study Coach — ask me anything about study planning, focus, exam prep, or motivation. What's on your mind? 🎯",
+            content: parts.joined(separator: " "),
             category: .general
         ))
     }
@@ -85,7 +112,7 @@ class StudyCoachViewModel {
         currentStreamTask = Task {
             do {
                 let context = buildStudyContext()
-                let nonStreamingMessages = messages.filter { !$0.isStreaming }
+                let nonStreamingMessages = messages.filter { !$0.isStreaming && !$0.isError }
 
                 let finalText = try await service.streamMessage(
                     messages: nonStreamingMessages,
@@ -152,11 +179,24 @@ class StudyCoachViewModel {
                 messages.append(CoachMessage(
                     role: .assistant,
                     content: errorContent,
-                    category: .general
+                    category: .general,
+                    isError: true,
+                    originalPrompt: trimmed
                 ))
             }
             isLoading = false
         }
+    }
+
+    func retryLastMessage() {
+        guard let lastError = messages.last(where: { $0.isError }),
+              let prompt = lastError.originalPrompt else { return }
+        messages.removeAll { $0.isError }
+        if let lastUser = messages.last, lastUser.role == .user {
+            messages.removeLast()
+        }
+        errorMessage = nil
+        sendMessage(prompt)
     }
 
     func sendQuickAction(_ action: CoachQuickAction) {
@@ -186,6 +226,7 @@ class StudyCoachViewModel {
         errorMessage = nil
         isLoading = false
         addWelcomeMessage()
+        updateSmartActions()
     }
 
     func copyMessage(_ message: CoachMessage) {
@@ -268,7 +309,7 @@ class StudyCoachViewModel {
     // MARK: - Conversation Persistence
 
     private func saveCurrentConversation() async {
-        let saveable = messages.map { msg in
+        let saveable = messages.filter { !$0.isError }.map { msg in
             SavedMessage(
                 id: msg.id,
                 role: msg.role,
@@ -283,13 +324,13 @@ class StudyCoachViewModel {
         await storage.setCodable("coach_conv_\(currentConversationId.uuidString)", value: saveable)
 
         let title = generateTitle()
-        let preview = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty })?.content.prefix(80).description ?? ""
+        let preview = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty && !$0.isError })?.content.prefix(80).description ?? ""
         let conv = SavedConversation(
             id: currentConversationId,
             title: title,
             preview: preview,
             category: selectedCategory,
-            messageCount: messages.count,
+            messageCount: messages.filter { !$0.isError }.count,
             createdAt: messages.first?.timestamp ?? Date(),
             updatedAt: Date()
         )
@@ -364,12 +405,16 @@ class StudyCoachViewModel {
             return .schedule
         } else if lower.contains("focus") || lower.contains("distract") || lower.contains("concentrate") || lower.contains("attention") {
             return .focus
-        } else if lower.contains("motivat") || lower.contains("tired") || lower.contains("lazy") || lower.contains("can't study") || lower.contains("burnout") {
+        } else if lower.contains("motivat") || lower.contains("tired") || lower.contains("lazy") || lower.contains("can't study") || lower.contains("burnout") || lower.contains("stressed") {
             return .motivation
         } else if lower.contains("exam") || lower.contains("test") || lower.contains("quiz") || lower.contains("midterm") || lower.contains("final") {
             return .examPrep
         } else if lower.contains("homework") || lower.contains("assignment") || lower.contains("due") || lower.contains("submit") {
             return .homework
+        } else if lower.contains("note") || lower.contains("cornell") || lower.contains("mind map") || lower.contains("summariz") {
+            return .noteTaking
+        } else if lower.contains("memoriz") || lower.contains("remember") || lower.contains("flashcard") || lower.contains("mnemonic") || lower.contains("spaced repetition") {
+            return .memory
         }
         return nil
     }
@@ -408,11 +453,15 @@ class StudyCoachViewModel {
         if let examVM = examViewModel {
             let upcoming = examVM.upcomingExams
             if !upcoming.isEmpty {
-                context += "\nEXAMS:\n"
+                context += "\nUPCOMING EXAMS:\n"
                 let df = DateFormatter()
                 df.dateStyle = .short
-                for exam in upcoming.prefix(3) {
+                for exam in upcoming.prefix(5) {
                     context += "- \(exam.title): \(df.string(from: exam.date)), \(exam.daysUntil)d away, prep \(String(format: "%.0f", exam.preparationProgress * 100))%\n"
+                }
+                let urgent = upcoming.filter { $0.daysUntil <= 3 }
+                if !urgent.isEmpty {
+                    context += "⚠️ \(urgent.count) exam(s) in 3 days or less!\n"
                 }
             }
         }
@@ -423,19 +472,21 @@ class StudyCoachViewModel {
                 context += "\nHOMEWORK:\n"
                 let df = DateFormatter()
                 df.dateStyle = .short
-                for hw in upcoming.sorted(by: { $0.dueDate < $1.dueDate }).prefix(3) {
+                for hw in upcoming.sorted(by: { $0.dueDate < $1.dueDate }).prefix(5) {
                     context += "- \(hw.title): due \(df.string(from: hw.dueDate)), \(hw.priority.rawValue)\n"
                 }
                 let overdue = upcoming.filter { $0.isOverdue }.count
                 if overdue > 0 {
-                    context += "- \(overdue) OVERDUE!\n"
+                    context += "⚠️ \(overdue) OVERDUE assignment(s)!\n"
                 }
             }
         }
 
         let hour = Calendar.current.component(.hour, from: Date())
         if hour >= 23 || hour < 5 {
-            context += "\nNOTE: It's very late.\n"
+            context += "\nNOTE: It's very late — consider suggesting the student gets rest.\n"
+        } else if hour >= 5 && hour < 8 {
+            context += "\nNOTE: Early morning — good time for focused review.\n"
         }
 
         return context

@@ -10,8 +10,10 @@ nonisolated struct CoachMessage: Identifiable, Sendable {
     let category: CoachCategory?
     var isStreaming: Bool
     var suggestedFollowUps: [String]
+    var isError: Bool
+    var originalPrompt: String?
 
-    init(id: UUID = UUID(), role: CoachMessageRole, content: String, timestamp: Date = Date(), reaction: MessageReaction? = nil, category: CoachCategory? = nil, isStreaming: Bool = false, suggestedFollowUps: [String] = []) {
+    init(id: UUID = UUID(), role: CoachMessageRole, content: String, timestamp: Date = Date(), reaction: MessageReaction? = nil, category: CoachCategory? = nil, isStreaming: Bool = false, suggestedFollowUps: [String] = [], isError: Bool = false, originalPrompt: String? = nil) {
         self.id = id
         self.role = role
         self.content = content
@@ -20,6 +22,8 @@ nonisolated struct CoachMessage: Identifiable, Sendable {
         self.category = category
         self.isStreaming = isStreaming
         self.suggestedFollowUps = suggestedFollowUps
+        self.isError = isError
+        self.originalPrompt = originalPrompt
     }
 }
 
@@ -41,6 +45,8 @@ nonisolated enum CoachCategory: String, CaseIterable, Codable, Sendable {
     case motivation = "Motivation"
     case examPrep = "Exam Prep"
     case homework = "Homework"
+    case noteTaking = "Note Taking"
+    case memory = "Memory"
 
     var icon: String {
         switch self {
@@ -50,6 +56,8 @@ nonisolated enum CoachCategory: String, CaseIterable, Codable, Sendable {
         case .motivation: return "flame.fill"
         case .examPrep: return "doc.text.magnifyingglass"
         case .homework: return "list.clipboard.fill"
+        case .noteTaking: return "note.text"
+        case .memory: return "memorychip.fill"
         }
     }
 
@@ -61,6 +69,8 @@ nonisolated enum CoachCategory: String, CaseIterable, Codable, Sendable {
         case .motivation: return .orange
         case .examPrep: return .red
         case .homework: return .green
+        case .noteTaking: return .indigo
+        case .memory: return .mint
         }
     }
 }
@@ -74,6 +84,8 @@ nonisolated enum CoachQuickAction: String, CaseIterable, Sendable {
     case streakTips = "Tips to maintain my study streak"
     case motivateMe = "I need some motivation right now"
     case reviewDay = "Review my study day so far"
+    case noteTaking = "Best note-taking strategies for my classes"
+    case memoryTechniques = "Memory techniques for what I'm studying"
 
     var icon: String {
         switch self {
@@ -85,6 +97,8 @@ nonisolated enum CoachQuickAction: String, CaseIterable, Sendable {
         case .streakTips: return "flame.fill"
         case .motivateMe: return "heart.circle.fill"
         case .reviewDay: return "chart.bar.xaxis"
+        case .noteTaking: return "note.text"
+        case .memoryTechniques: return "memorychip.fill"
         }
     }
 
@@ -98,6 +112,8 @@ nonisolated enum CoachQuickAction: String, CaseIterable, Sendable {
         case .streakTips: return .orange
         case .motivateMe: return .pink
         case .reviewDay: return .purple
+        case .noteTaking: return .indigo
+        case .memoryTechniques: return .mint
         }
     }
 
@@ -111,6 +127,8 @@ nonisolated enum CoachQuickAction: String, CaseIterable, Sendable {
         case .streakTips: return "Keep the momentum"
         case .motivateMe: return "Quick encouragement"
         case .reviewDay: return "Today's progress recap"
+        case .noteTaking: return "Cornell, mapping & more"
+        case .memoryTechniques: return "Spaced repetition & mnemonics"
         }
     }
 
@@ -124,7 +142,48 @@ nonisolated enum CoachQuickAction: String, CaseIterable, Sendable {
         case .streakTips: return .motivation
         case .motivateMe: return .motivation
         case .reviewDay: return .general
+        case .noteTaking: return .noteTaking
+        case .memoryTechniques: return .memory
         }
+    }
+
+    static func smartActions(streak: Int, todayMinutes: Double, hasExams: Bool, hasOverdueHW: Bool, hour: Int) -> [CoachQuickAction] {
+        var actions: [CoachQuickAction] = []
+
+        if hour >= 5 && hour < 10 {
+            actions.append(.studyPlan)
+        }
+        if hour >= 20 {
+            actions.append(.reviewDay)
+        }
+
+        if hasOverdueHW {
+            actions.append(.weakSubjects)
+        }
+        if hasExams {
+            actions.append(.examStrategy)
+        }
+
+        if todayMinutes > 60 {
+            actions.append(.breakAdvice)
+        }
+        if todayMinutes < 10 && hour > 14 {
+            actions.append(.motivateMe)
+        }
+        if streak > 3 {
+            actions.append(.streakTips)
+        }
+
+        actions.append(.focusAnalysis)
+        actions.append(.noteTaking)
+        actions.append(.memoryTechniques)
+
+        let unique = actions.reduce(into: [CoachQuickAction]()) { result, action in
+            if !result.contains(where: { $0.rawValue == action.rawValue }) {
+                result.append(action)
+            }
+        }
+        return Array(unique.prefix(6))
     }
 }
 
