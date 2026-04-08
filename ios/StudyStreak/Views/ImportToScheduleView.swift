@@ -10,6 +10,11 @@ struct ImportToScheduleView: View {
     @State private var isImporting: Bool = false
     @State private var showSuccess: Bool = false
     @State private var importedCount: Int = 0
+    @State private var detectedSchedules: [DetectedSchedule] = []
+    @State private var isDetecting: Bool = false
+    @State private var expandedItemId: String?
+
+    private let detectionService = ScheduleDetectionService.shared
 
     enum ImportSource: String, CaseIterable {
         case googleClassroom = "Google Classroom"
@@ -44,66 +49,16 @@ struct ImportToScheduleView: View {
         }
     }
 
-    private var availableCourses: [ImportableCourse] {
-        let existingNames = Set(scheduleViewModel.classes.map { $0.name.lowercased() })
-
-        switch selectedSource {
-        case .googleClassroom:
-            return classroomViewModel.courses.compactMap { course in
-                guard !existingNames.contains(course.name.lowercased()) else { return nil }
-                return ImportableCourse(
-                    id: "gc_\(course.id)",
-                    name: course.name,
-                    subtitle: [course.section, course.room].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
-                    teacher: classroomViewModel.teacherName(for: course.id) ?? "",
-                    location: course.room ?? "",
-                    source: .googleClassroom
-                )
-            }
-        case .brightspace:
-            return brightspaceViewModel.activeCourses.compactMap { enrollment in
-                guard !existingNames.contains(enrollment.orgUnit.name.lowercased()) else { return nil }
-                return ImportableCourse(
-                    id: "bs_\(enrollment.orgUnit.id)",
-                    name: enrollment.orgUnit.name,
-                    subtitle: enrollment.orgUnit.code ?? "",
-                    teacher: "",
-                    location: "",
-                    source: .brightspace
-                )
-            }
-        }
+    private var existingClassNames: Set<String> {
+        Set(scheduleViewModel.classes.map { $0.name.lowercased() })
     }
 
-    private var alreadyAddedCourses: [ImportableCourse] {
-        let existingNames = Set(scheduleViewModel.classes.map { $0.name.lowercased() })
+    private var availableSchedules: [DetectedSchedule] {
+        detectedSchedules.filter { !existingClassNames.contains($0.courseName.lowercased()) }
+    }
 
-        switch selectedSource {
-        case .googleClassroom:
-            return classroomViewModel.courses.compactMap { course in
-                guard existingNames.contains(course.name.lowercased()) else { return nil }
-                return ImportableCourse(
-                    id: "gc_\(course.id)",
-                    name: course.name,
-                    subtitle: course.section ?? "",
-                    teacher: classroomViewModel.teacherName(for: course.id) ?? "",
-                    location: course.room ?? "",
-                    source: .googleClassroom
-                )
-            }
-        case .brightspace:
-            return brightspaceViewModel.activeCourses.compactMap { enrollment in
-                guard existingNames.contains(enrollment.orgUnit.name.lowercased()) else { return nil }
-                return ImportableCourse(
-                    id: "bs_\(enrollment.orgUnit.id)",
-                    name: enrollment.orgUnit.name,
-                    subtitle: enrollment.orgUnit.code ?? "",
-                    teacher: "",
-                    location: "",
-                    source: .brightspace
-                )
-            }
-        }
+    private var alreadyAddedSchedules: [DetectedSchedule] {
+        detectedSchedules.filter { existingClassNames.contains($0.courseName.lowercased()) }
     }
 
     var body: some View {
@@ -113,18 +68,18 @@ struct ImportToScheduleView: View {
                     sourceSelector
                     if !isSourceSignedIn {
                         notSignedInCard
-                    } else if isSourceLoading {
+                    } else if isSourceLoading || isDetecting {
                         loadingCard
-                    } else if availableCourses.isEmpty && alreadyAddedCourses.isEmpty {
+                    } else if detectedSchedules.isEmpty {
                         emptyCourses
                     } else {
                         if !selectedItems.isEmpty {
-                            selectedCoursesSection
+                            selectedSummaryBanner
                         }
-                        if !availableCourses.isEmpty {
+                        if !availableSchedules.isEmpty {
                             availableCoursesSection
                         }
-                        if !alreadyAddedCourses.isEmpty {
+                        if !alreadyAddedSchedules.isEmpty {
                             alreadyAddedSection
                         }
                     }
@@ -133,7 +88,7 @@ struct ImportToScheduleView: View {
                 .padding(.bottom, 100)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Import to Schedule")
+            .navigationTitle("Import Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -150,6 +105,14 @@ struct ImportToScheduleView: View {
                     successOverlay
                 }
             }
+            .onChange(of: selectedSource) { _, _ in
+                selectedItems.removeAll()
+                expandedItemId = nil
+                runDetection()
+            }
+            .onAppear {
+                runDetection()
+            }
         }
     }
 
@@ -159,7 +122,6 @@ struct ImportToScheduleView: View {
                 Button {
                     withAnimation(.snappy(duration: 0.25)) {
                         selectedSource = source
-                        selectedItems.removeAll()
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -188,7 +150,7 @@ struct ImportToScheduleView: View {
                 .foregroundStyle(selectedSource.color.opacity(0.6))
             Text("Not Connected")
                 .font(.headline)
-            Text("Sign in to \(selectedSource.rawValue) first from the More tab to import courses into your schedule.")
+            Text("Sign in to \(selectedSource.rawValue) first from the More tab to import your class schedule.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -202,9 +164,14 @@ struct ImportToScheduleView: View {
         VStack(spacing: 16) {
             ProgressView()
                 .controlSize(.large)
-            Text("Loading courses...")
+            Text(isDetecting ? "Detecting schedule..." : "Loading courses...")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if isDetecting {
+                Text("Analyzing calendar events & course data")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
@@ -226,89 +193,216 @@ struct ImportToScheduleView: View {
         .padding(.vertical, 40)
     }
 
-    private var selectedCoursesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Configure Schedule")
-                    .font(.title3.bold())
-                Spacer()
-                Text("\(selectedItems.count) course\(selectedItems.count == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(selectedSource.color.opacity(0.12))
-                    .clipShape(Capsule())
+    private var selectedSummaryBanner: some View {
+        let autoDetected = selectedItems.filter { item in
+            detectedSchedules.first(where: { $0.id == item.courseId })?.confidence == .high
+        }.count
+
+        return HStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.title3)
+                .foregroundStyle(selectedSource.color)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(selectedItems.count) class\(selectedItems.count == 1 ? "" : "es") selected")
+                    .font(.subheadline.weight(.semibold))
+                if autoDetected > 0 {
+                    Text("\(autoDetected) with auto-detected times")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            ForEach($selectedItems) { $item in
-                ScheduleConfigCard(item: $item, onRemove: {
-                    withAnimation(.snappy) {
-                        selectedItems.removeAll { $0.id == item.id }
-                    }
-                })
+            Spacer()
+
+            Button {
+                withAnimation(.snappy) {
+                    selectedItems.removeAll()
+                    expandedItemId = nil
+                }
+            } label: {
+                Text("Clear")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
         }
+        .padding(14)
+        .background(selectedSource.color.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 14))
     }
 
     private var availableCoursesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Available Courses")
-                .font(.title3.bold())
+            HStack {
+                Text("Available Courses")
+                    .font(.title3.bold())
+                Spacer()
+                if availableSchedules.contains(where: { $0.confidence != .low }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.caption2)
+                        Text("Smart Detect")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(selectedSource.color)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(selectedSource.color.opacity(0.1))
+                    .clipShape(Capsule())
+                }
+            }
 
-            ForEach(availableCourses, id: \.id) { course in
-                let isSelected = selectedItems.contains { $0.courseId == course.id }
-                Button {
-                    withAnimation(.snappy) {
-                        if isSelected {
-                            selectedItems.removeAll { $0.courseId == course.id }
-                        } else {
-                            let colors = ["blue", "purple", "green", "orange", "teal", "indigo", "pink", "mint"]
-                            let colorIndex = (scheduleViewModel.classes.count + selectedItems.count) % colors.count
-                            selectedItems.append(ScheduleImportItem(
-                                courseId: course.id,
-                                name: course.name,
-                                teacher: course.teacher,
-                                location: course.location,
-                                colorName: colors[colorIndex],
-                                days: [.monday, .wednesday, .friday],
-                                startTime: Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date(),
-                                endTime: Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date()) ?? Date()
+            ForEach(availableSchedules, id: \.id) { schedule in
+                let isSelected = selectedItems.contains { $0.courseId == schedule.id }
+                let isExpanded = expandedItemId == schedule.id
+
+                VStack(spacing: 0) {
+                    Button {
+                        withAnimation(.snappy) {
+                            if isSelected {
+                                selectedItems.removeAll { $0.courseId == schedule.id }
+                                if expandedItemId == schedule.id {
+                                    expandedItemId = nil
+                                }
+                            } else {
+                                let colors = ["blue", "purple", "green", "orange", "teal", "indigo", "pink", "mint"]
+                                let colorIndex = (scheduleViewModel.classes.count + selectedItems.count) % colors.count
+                                selectedItems.append(ScheduleImportItem(
+                                    courseId: schedule.id,
+                                    name: schedule.courseName,
+                                    teacher: schedule.teacher,
+                                    location: schedule.location,
+                                    colorName: colors[colorIndex],
+                                    days: Set(schedule.days),
+                                    startTime: schedule.startTime,
+                                    endTime: schedule.endTime
+                                ))
+                                expandedItemId = schedule.id
+                            }
+                        }
+                    } label: {
+                        courseRow(schedule: schedule, isSelected: isSelected)
+                    }
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.selection, trigger: isSelected)
+
+                    if isSelected && isExpanded {
+                        if let index = selectedItems.firstIndex(where: { $0.courseId == schedule.id }) {
+                            ScheduleConfigCard(
+                                item: $selectedItems[index],
+                                confidence: schedule.confidence,
+                                onRemove: {
+                                    withAnimation(.snappy) {
+                                        selectedItems.removeAll { $0.courseId == schedule.id }
+                                        expandedItemId = nil
+                                    }
+                                },
+                                onCollapse: {
+                                    withAnimation(.snappy) {
+                                        expandedItemId = nil
+                                    }
+                                }
+                            )
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .top).combined(with: .opacity),
+                                removal: .opacity
                             ))
                         }
                     }
-                } label: {
-                    HStack(spacing: 12) {
-                        courseIcon(name: course.name, id: course.id)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(course.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            if !course.subtitle.isEmpty {
-                                Text(course.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer()
-
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "plus.circle")
-                            .font(.title3)
-                            .foregroundStyle(isSelected ? selectedSource.color : .secondary)
-                    }
-                    .padding(14)
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(.rect(cornerRadius: 14))
                 }
-                .buttonStyle(.plain)
-                .sensoryFeedback(.selection, trigger: isSelected)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 14))
             }
         }
+    }
+
+    private func courseRow(schedule: DetectedSchedule, isSelected: Bool) -> some View {
+        HStack(spacing: 12) {
+            courseIcon(name: schedule.courseName, id: schedule.id)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(schedule.courseName)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                HStack(spacing: 8) {
+                    if !schedule.courseCode.isEmpty {
+                        Text(schedule.courseCode)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    confidenceBadge(schedule.confidence)
+                }
+
+                if schedule.confidence != .low && !schedule.days.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.fill")
+                            .font(.system(size: 9))
+                        Text(schedulePreview(schedule))
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(selectedSource.color)
+                }
+            }
+
+            Spacer()
+
+            if isSelected {
+                Button {
+                    withAnimation(.snappy) {
+                        if expandedItemId == schedule.id {
+                            expandedItemId = nil
+                        } else {
+                            expandedItemId = schedule.id
+                        }
+                    }
+                } label: {
+                    Image(systemName: expandedItemId == schedule.id ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(selectedSource.color)
+                }
+            } else {
+                Image(systemName: "plus.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+    }
+
+    private func confidenceBadge(_ confidence: DetectedSchedule.DetectionConfidence) -> some View {
+        HStack(spacing: 3) {
+            switch confidence {
+            case .high:
+                Image(systemName: "sparkles")
+                    .font(.system(size: 8))
+                Text("Auto-detected")
+                    .font(.system(size: 10, weight: .medium))
+            case .medium:
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 8))
+                Text("Partial match")
+                    .font(.system(size: 10, weight: .medium))
+            case .low:
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 8))
+                Text("Set manually")
+                    .font(.system(size: 10, weight: .medium))
+            }
+        }
+        .foregroundStyle(confidence == .high ? .green : confidence == .medium ? .orange : .secondary)
+    }
+
+    private func schedulePreview(_ schedule: DetectedSchedule) -> String {
+        let dayStr = schedule.days.sorted().map(\.shortName).joined(separator: ", ")
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        let timeStr = "\(formatter.string(from: schedule.startTime)) - \(formatter.string(from: schedule.endTime))"
+        return "\(dayStr) · \(timeStr)"
     }
 
     private var alreadyAddedSection: some View {
@@ -317,12 +411,12 @@ struct ImportToScheduleView: View {
                 .font(.title3.bold())
                 .foregroundStyle(.secondary)
 
-            ForEach(alreadyAddedCourses, id: \.id) { course in
+            ForEach(alreadyAddedSchedules, id: \.id) { schedule in
                 HStack(spacing: 12) {
-                    courseIcon(name: course.name, id: course.id)
+                    courseIcon(name: schedule.courseName, id: schedule.id)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(course.name)
+                        Text(schedule.courseName)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         HStack(spacing: 4) {
@@ -360,7 +454,9 @@ struct ImportToScheduleView: View {
     }
 
     private var importButton: some View {
-        Button {
+        let hasInvalidItems = selectedItems.contains { $0.days.isEmpty }
+
+        return Button {
             performImport()
         } label: {
             HStack(spacing: 8) {
@@ -371,11 +467,11 @@ struct ImportToScheduleView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(selectedSource.color.gradient)
+            .background(hasInvalidItems ? Color.gray.gradient : selectedSource.color.gradient)
             .foregroundStyle(.white)
             .clipShape(.rect(cornerRadius: 14))
         }
-        .disabled(isImporting || selectedItems.contains { $0.days.isEmpty })
+        .disabled(isImporting || hasInvalidItems)
         .padding(.horizontal)
         .padding(.vertical, 12)
         .background(.ultraThinMaterial)
@@ -397,6 +493,39 @@ struct ImportToScheduleView: View {
         .background(.ultraThinMaterial)
         .clipShape(.rect(cornerRadius: 24))
         .transition(.scale.combined(with: .opacity))
+    }
+
+    private func runDetection() {
+        guard isSourceSignedIn else { return }
+
+        isDetecting = true
+        detectedSchedules = []
+
+        Task {
+            switch selectedSource {
+            case .brightspace:
+                if brightspaceViewModel.enrollments.isEmpty {
+                    await brightspaceViewModel.loadInitialData()
+                }
+                let schedules = detectionService.detectFromBrightspaceEvents(
+                    enrollments: brightspaceViewModel.activeCourses,
+                    calendarEvents: brightspaceViewModel.calendarEvents
+                )
+                detectedSchedules = schedules
+
+            case .googleClassroom:
+                if classroomViewModel.courses.isEmpty {
+                    await classroomViewModel.loadInitialData()
+                }
+                let schedules = detectionService.detectFromGoogleClassroom(
+                    courses: classroomViewModel.courses,
+                    teachers: classroomViewModel.teachers
+                )
+                detectedSchedules = schedules
+            }
+
+            isDetecting = false
+        }
     }
 
     private func performImport() {
@@ -455,49 +584,55 @@ struct ImportableCourse {
 
 private struct ScheduleConfigCard: View {
     @Binding var item: ScheduleImportItem
+    let confidence: DetectedSchedule.DetectionConfidence
     let onRemove: () -> Void
+    let onCollapse: () -> Void
 
     private let colors = ["blue", "purple", "green", "orange", "teal", "indigo", "pink", "mint", "red", "cyan"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.fromName(item.colorName))
-                    .frame(width: 4, height: 28)
+            Divider()
+                .padding(.horizontal, 8)
 
-                Text(item.name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button(action: onRemove) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
+            if confidence == .high {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                    Text("Schedule auto-detected from calendar events")
+                        .font(.caption)
+                        .foregroundStyle(.green)
                 }
+                .padding(.horizontal, 16)
             }
 
-            HStack(spacing: 6) {
-                ForEach(Weekday.allCases) { day in
-                    Button {
-                        if item.days.contains(day) {
-                            item.days.remove(day)
-                        } else {
-                            item.days.insert(day)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Days")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    ForEach(Weekday.allCases) { day in
+                        Button {
+                            if item.days.contains(day) {
+                                item.days.remove(day)
+                            } else {
+                                item.days.insert(day)
+                            }
+                        } label: {
+                            Text(day.initial)
+                                .font(.caption2.weight(.bold))
+                                .frame(width: 30, height: 30)
+                                .background(item.days.contains(day) ? Color.fromName(item.colorName) : Color(.tertiarySystemFill))
+                                .foregroundStyle(item.days.contains(day) ? .white : .primary)
+                                .clipShape(Circle())
                         }
-                    } label: {
-                        Text(day.initial)
-                            .font(.caption2.weight(.bold))
-                            .frame(width: 30, height: 30)
-                            .background(item.days.contains(day) ? Color.fromName(item.colorName) : Color(.tertiarySystemFill))
-                            .foregroundStyle(item.days.contains(day) ? .white : .primary)
-                            .clipShape(Circle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 16)
 
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -518,19 +653,34 @@ private struct ScheduleConfigCard: View {
 
                 Spacer()
             }
+            .padding(.horizontal, 16)
 
             HStack(spacing: 12) {
-                if !item.teacher.isEmpty {
-                    Label(item.teacher, systemImage: "person.fill")
+                HStack(spacing: 8) {
+                    Image(systemName: "mappin")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    TextField("Location", text: $item.location)
+                        .font(.subheadline)
                 }
-                if !item.location.isEmpty {
-                    Label(item.location, systemImage: "mappin")
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.tertiarySystemFill))
+                .clipShape(.rect(cornerRadius: 8))
+
+                HStack(spacing: 8) {
+                    Image(systemName: "person.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    TextField("Teacher", text: $item.teacher)
+                        .font(.subheadline)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.tertiarySystemFill))
+                .clipShape(.rect(cornerRadius: 8))
             }
+            .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -552,6 +702,7 @@ private struct ScheduleConfigCard: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 16)
             }
 
             if item.days.isEmpty {
@@ -562,10 +713,21 @@ private struct ScheduleConfigCard: View {
                         .font(.caption)
                 }
                 .foregroundStyle(.red)
+                .padding(.horizontal, 16)
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    onCollapse()
+                } label: {
+                    Text("Done")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.fromName(item.colorName))
+                }
+                .padding(.trailing, 16)
             }
         }
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 16))
+        .padding(.bottom, 14)
     }
 }

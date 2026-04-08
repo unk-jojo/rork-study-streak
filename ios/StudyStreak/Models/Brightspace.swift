@@ -418,6 +418,13 @@ nonisolated struct BSCalendarEvent: Identifiable, Codable, Sendable {
         return iso.date(from: startDateTime) ?? ISO8601DateFormatter().date(from: startDateTime)
     }
 
+    var endAsDate: Date? {
+        guard let endDateTime else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: endDateTime) ?? ISO8601DateFormatter().date(from: endDateTime)
+    }
+
     var formattedStart: String? {
         guard let date = startAsDate else { return nil }
         let formatter = DateFormatter()
