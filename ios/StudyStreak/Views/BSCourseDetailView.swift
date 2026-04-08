@@ -47,29 +47,49 @@ struct BSCourseDetailView: View {
     private var courseHeader: some View {
         VStack(spacing: 0) {
             ZStack {
-                LinearGradient(colors: [courseColor, courseColor.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(
+                    colors: [courseColor, courseColor.opacity(0.5)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                Circle()
+                    .fill(.white.opacity(0.05))
+                    .frame(width: 200, height: 200)
+                    .offset(x: 100, y: -60)
+
+                Circle()
+                    .fill(.white.opacity(0.03))
+                    .frame(width: 150, height: 150)
+                    .offset(x: -80, y: 40)
 
                 VStack(spacing: 0) {
                     Spacer()
                     HStack(alignment: .bottom) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let code = enrollment.orgUnit.code, !code.isEmpty {
-                                Text(code)
-                                    .font(.caption.weight(.semibold))
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                if let code = enrollment.orgUnit.code, !code.isEmpty {
+                                    Text(code)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.9))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(.ultraThinMaterial.opacity(0.6))
+                                        .clipShape(Capsule())
+                                }
+                                if let role = enrollment.access?.classlListRoleName, !role.isEmpty {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "person.fill")
+                                            .font(.system(size: 8))
+                                        Text(role)
+                                            .font(.caption2.weight(.medium))
+                                    }
                                     .foregroundStyle(.white.opacity(0.8))
                                     .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.white.opacity(0.15))
+                                    .padding(.vertical, 4)
+                                    .background(.ultraThinMaterial.opacity(0.4))
                                     .clipShape(Capsule())
-                            }
-                            if let role = enrollment.access?.classlListRoleName, !role.isEmpty {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "person.fill")
-                                        .font(.system(size: 9))
-                                    Text(role)
-                                        .font(.caption2)
                                 }
-                                .foregroundStyle(.white.opacity(0.7))
                             }
                         }
 
@@ -80,7 +100,7 @@ struct BSCourseDetailView: View {
                     .padding(16)
                 }
             }
-            .frame(height: 130)
+            .frame(height: 120)
         }
     }
 
@@ -1308,18 +1328,25 @@ private struct BSDetailEmptyState: View {
     let subtitle: String
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 36))
-                .foregroundStyle(.secondary)
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color(.tertiarySystemGroupedBackground))
+                    .frame(width: 72, height: 72)
+                Image(systemName: icon)
+                    .font(.system(size: 28))
+                    .foregroundStyle(.secondary)
+            }
             Text(title)
                 .font(.headline)
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
+        .padding(.bottom, 20)
     }
 }

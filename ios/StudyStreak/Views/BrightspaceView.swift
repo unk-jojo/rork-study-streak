@@ -789,77 +789,135 @@ struct BrightspaceView: View {
     // MARK: - Syncing Banner
 
     private var syncingBanner: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Syncing your courses...")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(Color.orange.opacity(0.2), lineWidth: 3)
+                    .frame(width: 32, height: 32)
+                Circle()
+                    .trim(from: 0, to: viewModel.syncProgress)
+                    .stroke(Color.orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .frame(width: 32, height: 32)
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeInOut(duration: 0.3), value: viewModel.syncProgress)
                 if viewModel.syncProgress > 0 && viewModel.syncProgress < 1 {
-                    Text("\(Int(viewModel.syncProgress * 100))%")
-                        .font(.caption2.weight(.bold).monospacedDigit())
+                    Text("\(Int(viewModel.syncProgress * 100))")
+                        .font(.system(size: 8, weight: .heavy).monospacedDigit())
                         .foregroundStyle(.orange)
+                } else {
+                    ProgressView()
+                        .controlSize(.mini)
                 }
             }
 
-            ProgressView(value: viewModel.syncProgress)
-                .progressViewStyle(.linear)
-                .tint(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Syncing your courses...")
+                    .font(.caption.weight(.semibold))
+                Text("\(viewModel.activeCourses.count) courses")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.08))
-        .clipShape(.rect(cornerRadius: 12))
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.orange.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.orange.opacity(0.15), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Profile Header
 
     private var profileHeader: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                    .frame(width: 52, height: 52)
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                        .frame(width: 56, height: 56)
+                        .shadow(color: .orange.opacity(0.3), radius: 8, y: 4)
 
-                Text(profileInitials)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(greetingText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(viewModel.userProfile?.displayName ?? "Student")
-                    .font(.headline)
-                if let url = viewModel.institutionURL.isEmpty ? nil : viewModel.institutionURL {
-                    Text(url)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                    Text(profileInitials)
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
                 }
-            }
 
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 4) {
-                if let syncLabel = viewModel.lastSyncedLabel {
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 6, height: 6)
-                        Text(syncLabel)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(greetingText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.orange)
+                    Text(viewModel.userProfile?.displayName ?? "Student")
+                        .font(.title3.bold())
+                    if let url = viewModel.institutionURL.isEmpty ? nil : viewModel.institutionURL {
+                        Text(url)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let syncLabel = viewModel.lastSyncedLabel {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(.green)
+                                .frame(width: 5, height: 5)
+                            Text(syncLabel)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.green.opacity(0.08))
+                        .clipShape(Capsule())
                     }
                 }
             }
+            .padding(16)
+
+            if !viewModel.activeCourses.isEmpty {
+                Divider().padding(.horizontal, 16)
+
+                HStack(spacing: 0) {
+                    profileQuickStat(value: "\(viewModel.activeCourses.count)", label: "Courses", icon: "book.fill", color: .blue)
+                    profileQuickStat(value: "\(viewModel.totalUpcomingCount)", label: "Upcoming", icon: "clock.fill", color: .orange)
+                    profileQuickStat(value: "\(viewModel.totalOverdueCount)", label: "Overdue", icon: "exclamationmark.circle.fill", color: viewModel.totalOverdueCount > 0 ? .red : .green)
+                    if let gpa = viewModel.overallGPA {
+                        profileQuickStat(value: "\(Int(gpa))%", label: "Average", icon: "chart.bar.fill", color: gpa >= 80 ? .green : gpa >= 60 ? .orange : .red)
+                    } else {
+                        profileQuickStat(value: "—", label: "Average", icon: "chart.bar.fill", color: .secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+            }
         }
-        .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 16))
+    }
+
+    private func profileQuickStat(value: String, label: String, icon: String, color: Color) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+                .foregroundStyle(color)
+            Text(value)
+                .font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(color == .secondary ? .primary : color)
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var greetingText: String {
@@ -882,49 +940,55 @@ struct BrightspaceView: View {
 
     private var tabBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 ForEach(BrightspaceViewModel.BrightspaceTab.allCases, id: \.self) { tab in
                     let isSelected = viewModel.selectedTab == tab
+                    let badgeCount = tabBadge(for: tab)
                     Button {
                         withAnimation(.snappy(duration: 0.25)) { viewModel.selectedTab = tab }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Image(systemName: tabIcon(for: tab))
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(tab.rawValue)
                                 .font(.system(size: 11, weight: .semibold))
-                            if tab == .upcoming && viewModel.totalOverdueCount > 0 {
-                                Text("\(viewModel.totalOverdueCount)")
+                                .symbolEffect(.bounce, value: isSelected)
+                            Text(tab.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                            if badgeCount > 0 {
+                                Text("\(badgeCount)")
                                     .font(.system(size: 8, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color.red)
-                                    .clipShape(Capsule())
-                            } else if tab == .news && viewModel.unreadNewsCount > 0 {
-                                Text("\(viewModel.unreadNewsCount)")
-                                    .font(.system(size: 8, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color.red)
+                                    .foregroundStyle(isSelected ? .orange : .white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(isSelected ? .white.opacity(0.9) : Color.red)
                                     .clipShape(Capsule())
                             }
                         }
                         .foregroundStyle(isSelected ? .white : .secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(isSelected ? Color.orange : Color.clear)
-                        .clipShape(.rect(cornerRadius: 10))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            isSelected ?
+                            AnyShapeStyle(LinearGradient(colors: [.orange, .orange.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)) :
+                            AnyShapeStyle(Color.clear)
+                        )
+                        .clipShape(.rect(cornerRadius: 11))
                     }
                 }
             }
             .padding(4)
             .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 15))
         }
         .contentMargins(.horizontal, 0)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
+    }
+
+    private func tabBadge(for tab: BrightspaceViewModel.BrightspaceTab) -> Int {
+        switch tab {
+        case .upcoming: return viewModel.totalOverdueCount
+        case .news: return viewModel.unreadNewsCount
+        default: return 0
+        }
     }
 
     private func tabIcon(for tab: BrightspaceViewModel.BrightspaceTab) -> String {
@@ -944,7 +1008,6 @@ struct BrightspaceView: View {
     private var dashboardSection: some View {
         VStack(spacing: 14) {
             if !viewModel.activeCourses.isEmpty {
-                quickStatsRow
                 workloadCard
             }
 
@@ -1300,63 +1363,7 @@ struct BrightspaceView: View {
         .clipShape(.rect(cornerRadius: 14))
     }
 
-    // MARK: - Quick Stats
-
-    private var quickStatsRow: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-            dashboardMiniStat(
-                icon: "book.fill",
-                value: "\(viewModel.activeCourses.count)",
-                label: "Courses",
-                color: .blue
-            )
-            dashboardMiniStat(
-                icon: "exclamationmark.circle.fill",
-                value: "\(viewModel.dueTodayCount)",
-                label: "Today",
-                color: viewModel.dueTodayCount > 0 ? .red : .green
-            )
-            dashboardMiniStat(
-                icon: "clock.badge.exclamationmark",
-                value: "\(viewModel.thisWeekAssignmentCount)",
-                label: "This Week",
-                color: viewModel.thisWeekAssignmentCount > 0 ? .orange : .green
-            )
-            if let gpa = viewModel.overallGPA {
-                dashboardMiniStat(
-                    icon: "chart.bar.fill",
-                    value: "\(Int(gpa))%",
-                    label: "Average",
-                    color: gpa >= 80 ? .green : gpa >= 60 ? .orange : .red
-                )
-            } else {
-                dashboardMiniStat(
-                    icon: "chart.bar.fill",
-                    value: "—",
-                    label: "Average",
-                    color: .secondary
-                )
-            }
-        }
-    }
-
-    private func dashboardMiniStat(icon: String, value: String, label: String, color: Color) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 11))
-                .foregroundStyle(color)
-            Text(value)
-                .font(.title3.bold().monospacedDigit())
-                .foregroundStyle(color == .secondary ? .primary : color)
-            Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 12))
-    }
+    // MARK: - Quick Stats (removed - now in profile header)
 
     // MARK: - Overdue Section
 
@@ -2275,73 +2282,113 @@ private struct BSCourseCardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 12)
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(
+                    colors: [courseColor.opacity(0.8), courseColor.opacity(0.4)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .frame(height: 56)
+                .overlay(alignment: .topTrailing) {
+                    if let avg = gradeAvg {
+                        Text("\(Int(avg))%")
+                            .font(.system(size: 13, weight: .heavy).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .padding(8)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    if let code = enrollment.orgUnit.code, !code.isEmpty {
+                        Text(code)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.white.opacity(0.2))
+                            .clipShape(Capsule())
+                    }
+                    if upcomingCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "clock.fill")
+                                .font(.system(size: 8))
+                            Text("\(upcomingCount) due")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.white.opacity(0.2))
+                        .clipShape(Capsule())
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+            .clipShape(.rect(topLeadingRadius: 16, topTrailingRadius: 16))
+
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 10)
                     .fill(courseColor.gradient)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 42, height: 42)
                     .overlay {
                         Text(String(enrollment.orgUnit.name.prefix(2)).uppercased())
-                            .font(.caption.bold())
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                     }
+                    .shadow(color: courseColor.opacity(0.3), radius: 4, y: 2)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(enrollment.orgUnit.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
 
-                    if let code = enrollment.orgUnit.code, !code.isEmpty {
-                        Text(code)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    if let role = enrollment.access?.classlListRoleName, !role.isEmpty {
+                        Text(role)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
                 }
 
                 Spacer()
 
-                if let avg = gradeAvg {
-                    VStack(spacing: 2) {
-                        Text("\(Int(avg))%")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(avg >= 80 ? .green : avg >= 60 ? .orange : .red)
-                        Text("Grade")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background((avg >= 80 ? Color.green : avg >= 60 ? Color.orange : Color.red).opacity(0.1))
-                    .clipShape(.rect(cornerRadius: 10))
-                }
-
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(14)
+            .padding(12)
+
+            Divider().padding(.horizontal, 12)
 
             HStack(spacing: 0) {
                 BSCourseMiniStat(
                     value: "\(viewModel.assignmentsForCourse(enrollment.orgUnit.id).count)",
-                    label: "Assignments"
+                    label: "Assignments",
+                    color: .blue
                 )
                 BSCourseMiniStat(
-                    value: "\(upcomingCount)",
-                    label: "Upcoming"
-                )
-                BSCourseMiniStat(
-                    value: "\(viewModel.gradesForCourse(enrollment.orgUnit.id).count)",
-                    label: "Graded"
+                    value: "\(viewModel.gradesForCourse(enrollment.orgUnit.id).filter { $0.pointsNumerator != nil }.count)",
+                    label: "Graded",
+                    color: .green
                 )
                 BSCourseMiniStat(
                     value: "\(viewModel.contentForCourse(enrollment.orgUnit.id).count)",
-                    label: "Modules"
+                    label: "Modules",
+                    color: .purple
+                )
+                BSCourseMiniStat(
+                    value: "\(viewModel.newsForCourse(enrollment.orgUnit.id).count)",
+                    label: "News",
+                    color: .teal
                 )
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
         }
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 16))
@@ -2351,11 +2398,13 @@ private struct BSCourseCardView: View {
 private struct BSCourseMiniStat: View {
     let value: String
     let label: String
+    var color: Color = .primary
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             Text(value)
                 .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(value == "0" ? .tertiary : .primary)
             Text(label)
                 .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
@@ -2560,34 +2609,63 @@ private struct BSCalendarEventCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(accentColor.opacity(0.7))
-                .frame(width: 4, height: 44)
+            VStack(spacing: 2) {
+                if let date = event.startAsDate {
+                    Text(date.formatted(.dateTime.day()))
+                        .font(.title3.bold().monospacedDigit())
+                    Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(accentColor)
+                } else {
+                    Image(systemName: "calendar")
+                        .font(.title3)
+                        .foregroundStyle(accentColor)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .background(accentColor.opacity(0.1))
+            .clipShape(.rect(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.title ?? "Event")
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
 
-                HStack(spacing: 8) {
-                    Label(courseName, systemImage: "book.fill")
+                HStack(spacing: 6) {
+                    Text(courseName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                }
 
-                if let time = event.formattedStart {
-                    Label(time, systemImage: "clock")
-                        .font(.caption)
-                        .foregroundStyle(accentColor)
+                    if let time = event.formattedStart {
+                        Text("\u{00B7}")
+                            .foregroundStyle(.tertiary)
+                        Text(time)
+                            .font(.caption)
+                            .foregroundStyle(accentColor)
+                    }
                 }
             }
 
             Spacer()
+
+            if let start = event.startAsDate, let end = event.endAsDate {
+                let duration = end.timeIntervalSince(start)
+                let mins = Int(duration / 60)
+                if mins > 0 {
+                    Text(mins >= 60 ? "\(mins / 60)h\(mins % 60 > 0 ? " \(mins % 60)m" : "")" : "\(mins)m")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(.tertiarySystemGroupedBackground))
+                        .clipShape(Capsule())
+                }
+            }
         }
         .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 14))
     }
 }
 
@@ -2598,27 +2676,36 @@ private struct BSNewsCard: View {
     @State private var isExpanded: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: "megaphone.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-
-                Text(courseName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "megaphone.fill")
+                        .font(.system(size: 10))
+                    Text(courseName)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.orange.opacity(0.1))
+                .clipShape(Capsule())
 
                 Spacer()
 
                 if isRecent {
-                    Text("NEW")
-                        .font(.system(size: 7, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.teal)
-                        .clipShape(Capsule())
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(.teal)
+                            .frame(width: 5, height: 5)
+                        Text("NEW")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundStyle(.teal)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.teal.opacity(0.1))
+                    .clipShape(Capsule())
                 }
 
                 if let date = news.formattedDate {
@@ -2644,16 +2731,20 @@ private struct BSNewsCard: View {
                     Button {
                         withAnimation(.snappy(duration: 0.25)) { isExpanded.toggle() }
                     } label: {
-                        Text(isExpanded ? "Show Less" : "Read More")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
+                        HStack(spacing: 4) {
+                            Text(isExpanded ? "Show Less" : "Read More")
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
                     }
                 }
             }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 14))
     }
 }
 
@@ -2663,19 +2754,27 @@ private struct BSEmptyState: View {
     let subtitle: String
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 36))
-                .foregroundStyle(.secondary)
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(Color.orange.opacity(0.08))
+                    .frame(width: 80, height: 80)
+                Image(systemName: icon)
+                    .font(.system(size: 30))
+                    .foregroundStyle(.orange.opacity(0.6))
+                    .symbolEffect(.pulse, options: .repeating.speed(0.3))
+            }
             Text(title)
                 .font(.headline)
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
+        .padding(.bottom, 20)
     }
 }
 
