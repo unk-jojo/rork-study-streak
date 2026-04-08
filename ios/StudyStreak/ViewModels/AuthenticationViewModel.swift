@@ -17,6 +17,7 @@ class AuthenticationViewModel {
     var isGoogleLoading: Bool = false
     var errorMessage: String?
     var showError: Bool = false
+    var showInlineError: Bool = false
     var lockoutTimer: Timer?
     var lockoutSecondsRemaining: Int = 0
 
@@ -91,26 +92,38 @@ class AuthenticationViewModel {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
+    func toggleMode() {
+        isSignUp.toggle()
+        dismissError()
+    }
+
+    func dismissError() {
+        withAnimation(.snappy(duration: 0.25)) {
+            showInlineError = false
+            errorMessage = nil
+        }
+    }
+
     func signInWithEmail() {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            showErrorMessage("Please fill in all fields.")
+            showInlineErrorMessage("Please fill in all fields.")
             return
         }
 
         if isSignUp {
             guard password.count >= 8 else {
-                showErrorMessage("Password must be at least 8 characters.")
+                showInlineErrorMessage("Password must be at least 8 characters.")
                 return
             }
             guard passwordStrength != .weak else {
-                showErrorMessage("Password is too weak. Add uppercase, numbers, or symbols.")
+                showInlineErrorMessage("Password is too weak. Add uppercase, numbers, or symbols.")
                 return
             }
             guard password == confirmPassword else {
-                showErrorMessage("Passwords don't match.")
+                showInlineErrorMessage("Passwords don't match.")
                 return
             }
         }
@@ -124,9 +137,10 @@ class AuthenticationViewModel {
             if isSignUp, !trimmedName.isEmpty {
                 authService.updateDisplayName(trimmedName)
             }
+            dismissError()
             clearFields()
         case .failure(let error):
-            showErrorMessage(error.localizedDescription)
+            showInlineErrorMessage(error.localizedDescription)
             if authService.isLockedOut {
                 startLockoutCountdown()
             }
@@ -139,20 +153,21 @@ class AuthenticationViewModel {
             let signInResult = authService.signInWithApple(authorization: authorization)
             switch signInResult {
             case .success:
+                dismissError()
                 clearFields()
             case .failure(let error):
-                showErrorMessage(error.localizedDescription)
+                showInlineErrorMessage(error.localizedDescription)
             }
         case .failure(let error):
             let nsError = error as NSError
             if nsError.code == ASAuthorizationError.canceled.rawValue {
                 return
             } else if nsError.code == ASAuthorizationError.notHandled.rawValue {
-                showErrorMessage("Sign in with Apple was not handled. Please try again.")
+                showInlineErrorMessage("Sign in with Apple was not handled. Please try again.")
             } else if nsError.code == ASAuthorizationError.notInteractive.rawValue {
-                showErrorMessage("Sign in with Apple requires interaction. Please try again.")
+                showInlineErrorMessage("Sign in with Apple requires interaction. Please try again.")
             } else {
-                showErrorMessage("Sign in with Apple failed. Please try again.")
+                showInlineErrorMessage("Sign in with Apple failed. Please try again.")
             }
         }
     }
@@ -185,23 +200,24 @@ class AuthenticationViewModel {
                 let signInResult = authService.signInWithGoogle(user: result.user)
                 switch signInResult {
                 case .success:
+                    dismissError()
                     clearFields()
                 case .failure(let authError):
-                    showErrorMessage(authError.localizedDescription)
+                    showInlineErrorMessage(authError.localizedDescription)
                 }
             } catch let error as GIDSignInError {
                 switch error.code {
                 case .canceled:
                     break
                 case .hasNoAuthInKeychain:
-                    showErrorMessage("No previous Google session found. Please sign in.")
+                    showInlineErrorMessage("No previous Google session found. Please sign in.")
                 case .EMM:
-                    showErrorMessage("Enterprise mobility management error. Contact your admin.")
+                    showInlineErrorMessage("Enterprise mobility management error. Contact your admin.")
                 default:
-                    showErrorMessage("Google Sign-In failed: \(error.localizedDescription)")
+                    showInlineErrorMessage("Google Sign-In failed: \(error.localizedDescription)")
                 }
             } catch {
-                showErrorMessage("Google Sign-In failed. Please check your internet connection and try again.")
+                showInlineErrorMessage("Google Sign-In failed. Please check your internet connection and try again.")
             }
             isGoogleLoading = false
         }
@@ -243,6 +259,13 @@ class AuthenticationViewModel {
     private func showErrorMessage(_ message: String) {
         errorMessage = message
         showError = true
+    }
+
+    private func showInlineErrorMessage(_ message: String) {
+        withAnimation(.snappy(duration: 0.3)) {
+            errorMessage = message
+            showInlineError = true
+        }
     }
 
     private func clearFields() {
