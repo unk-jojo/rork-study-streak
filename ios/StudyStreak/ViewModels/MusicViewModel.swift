@@ -89,6 +89,7 @@ class MusicViewModel {
     private let preferredServiceKey = "music_preferred_service"
     private let database = DatabaseService.shared
     private var sleepTimer: Timer?
+    private var playbackSyncTimer: Timer?
 
     var formattedSleepTimer: String {
         guard sleepTimerRemaining > 0 else { return "" }
@@ -167,6 +168,26 @@ class MusicViewModel {
         if let savedService = database.getString(forKey: preferredServiceKey),
            let service = MusicServiceType(rawValue: savedService) {
             preferredService = service
+        }
+
+        musicService.onPlaybackStatusChanged = { [weak self] status in
+            guard let self else { return }
+            if self.spotifyPreviewPlayer.currentTrackID == nil {
+                let wasPlaying = self.isPlayingMusic
+                let nowPlaying = status == .playing
+                if wasPlaying != nowPlaying {
+                    self.isPlayingMusic = nowPlaying
+                }
+                if nowPlaying {
+                    self.syncFromAppleMusicPlayer()
+                }
+                if status == .stopped || status == .paused {
+                    self.musicService.stopProgressTracking()
+                }
+                if status == .playing {
+                    self.musicService.startProgressTracking()
+                }
+            }
         }
     }
 
@@ -419,22 +440,30 @@ class MusicViewModel {
         }
 
         let player = ApplicationMusicPlayer.shared
-        if isPlayingMusic {
+        if player.state.playbackStatus == .playing {
             player.pause()
             isPlayingMusic = false
             musicService.stopProgressTracking()
         } else {
             Task {
-                try? await player.play()
-                isPlayingMusic = true
-                musicService.startProgressTracking()
+                do {
+                    try await player.play()
+                    isPlayingMusic = true
+                    musicService.startProgressTracking()
+                    try? await Task.sleep(for: .milliseconds(200))
+                    syncFromAppleMusicPlayer()
+                } catch {
+                    showError(musicService.mapPlaybackError(error))
+                }
             }
         }
     }
 
     func stopPlayback() {
         spotifyPreviewPlayer.stop()
-        ApplicationMusicPlayer.shared.pause()
+        let player = ApplicationMusicPlayer.shared
+        player.pause()
+        player.queue.entries = []
         musicService.stopProgressTracking()
         isPlayingMusic = false
         currentTrackTitle = ""

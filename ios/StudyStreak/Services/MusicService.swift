@@ -37,7 +37,7 @@ class MusicService {
     private var progressTimer: Timer?
     private var stateObserver: AnyCancellable?
     private var queueObserver: AnyCancellable?
-    private var audioSessionConfigured: Bool = false
+    var onPlaybackStatusChanged: ((MusicKit.MusicPlayer.PlaybackStatus) -> Void)?
 
     init() {
         self.spotifyClientID = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_ID
@@ -46,12 +46,10 @@ class MusicService {
     }
 
     private func configureAudioSession() {
-        guard !audioSessionConfigured else { return }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
-            audioSessionConfigured = true
         } catch {
             lastPlaybackError = "Audio session error: \(error.localizedDescription)"
         }
@@ -61,7 +59,7 @@ class MusicService {
         let player = ApplicationMusicPlayer.shared
 
         stateObserver = player.state.objectWillChange
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.syncPlaybackState()
@@ -69,7 +67,7 @@ class MusicService {
             }
 
         queueObserver = player.queue.objectWillChange
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.syncQueueState()
@@ -79,9 +77,11 @@ class MusicService {
 
     func syncPlaybackState() {
         let player = ApplicationMusicPlayer.shared
-        appleMusicPlaybackStatus = player.state.playbackStatus
+        let newStatus = player.state.playbackStatus
+        appleMusicPlaybackStatus = newStatus
         shuffleMode = player.state.shuffleMode ?? .off
         repeatMode = player.state.repeatMode ?? .none
+        onPlaybackStatusChanged?(newStatus)
     }
 
     func syncQueueState() {
@@ -177,6 +177,9 @@ class MusicService {
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
@@ -585,6 +588,9 @@ class MusicService {
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
@@ -670,6 +676,9 @@ class MusicService {
             player.queue = [song]
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
@@ -696,6 +705,9 @@ class MusicService {
             }
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
@@ -772,6 +784,9 @@ class MusicService {
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
@@ -835,13 +850,16 @@ class MusicService {
             player.queue = [song]
             try await player.prepareToPlay()
             try await player.play()
+            try? await Task.sleep(for: .milliseconds(200))
+            syncPlaybackState()
+            syncQueueState()
             startProgressTracking()
         } catch {
             lastPlaybackError = mapPlaybackError(error)
         }
     }
 
-    private func mapPlaybackError(_ error: Error) -> String {
+    func mapPlaybackError(_ error: Error) -> String {
         let desc = error.localizedDescription.lowercased()
         if desc.contains("subscription") || desc.contains("not subscribed") {
             return "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
