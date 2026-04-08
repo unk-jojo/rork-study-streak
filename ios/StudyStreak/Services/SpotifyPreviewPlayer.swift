@@ -41,8 +41,9 @@ class SpotifyPreviewPlayer {
         retryCount = 0
 
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true, options: [])
         } catch {
             lastError = "Audio session error: \(error.localizedDescription)"
             isLoading = false

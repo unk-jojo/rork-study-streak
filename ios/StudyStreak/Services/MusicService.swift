@@ -45,11 +45,21 @@ class MusicService {
         observePlaybackState()
     }
 
-    private func configureAudioSession() {
+    func configureAudioSessionForAppleMusic() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default)
-            try session.setActive(true)
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true, options: [])
+        } catch {
+            lastPlaybackError = "Audio session error: \(error.localizedDescription)"
+        }
+    }
+
+    func configureAudioSessionForSpotify() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true, options: [])
         } catch {
             lastPlaybackError = "Audio session error: \(error.localizedDescription)"
         }
@@ -157,7 +167,7 @@ class MusicService {
     }
 
     func playAppleMusicPlaylist(id: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             let request = MusicCatalogResourceRequest<MusicKit.Playlist>(matching: \.id, equalTo: MusicItemID(id))
@@ -639,7 +649,7 @@ class MusicService {
     }
 
     func playLibraryPlaylist(id: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<MusicKit.Playlist>()
@@ -733,7 +743,7 @@ class MusicService {
     }
 
     func playLibrarySong(id: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<Song>()
@@ -758,7 +768,7 @@ class MusicService {
     }
 
     func playAllLibrarySongs(shuffle: Bool) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             var request = MusicLibraryRequest<Song>()
@@ -835,7 +845,7 @@ class MusicService {
     }
 
     func playAlbum(id: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             var libraryRequest = MusicLibraryRequest<Album>()
@@ -917,7 +927,7 @@ class MusicService {
     }
 
     func playAlbumStartingAt(albumID: String, trackID: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             var libraryRequest = MusicLibraryRequest<Album>()
@@ -967,7 +977,7 @@ class MusicService {
     }
 
     func playSongsStartingAt(songs: [MusicTrackResult], startID: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             let ids = songs.compactMap { $0.appleMusicID }
@@ -1051,7 +1061,7 @@ class MusicService {
     }
 
     func playCatalogSong(id: String) async {
-        configureAudioSession()
+        configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
         do {
             let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))

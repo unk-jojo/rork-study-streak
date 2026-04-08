@@ -182,21 +182,21 @@ class MusicViewModel {
 
         musicService.onPlaybackStatusChanged = { [weak self] status in
             guard let self else { return }
-            if self.spotifyPreviewPlayer.currentTrackID == nil {
-                let wasPlaying = self.isPlayingMusic
-                let nowPlaying = status == .playing
-                if wasPlaying != nowPlaying {
-                    self.isPlayingMusic = nowPlaying
-                }
-                if nowPlaying {
-                    self.syncFromAppleMusicPlayer()
-                }
-                if status == .stopped || status == .paused {
-                    self.musicService.stopProgressTracking()
-                }
-                if status == .playing {
-                    self.musicService.startProgressTracking()
-                }
+            guard self.spotifyPreviewPlayer.currentTrackID == nil else { return }
+
+            let nowPlaying = status == .playing
+            if self.isPlayingMusic != nowPlaying {
+                self.isPlayingMusic = nowPlaying
+            }
+
+            switch status {
+            case .playing:
+                self.musicService.startProgressTracking()
+                self.syncFromAppleMusicPlayer()
+            case .paused, .stopped:
+                self.musicService.stopProgressTracking()
+            default:
+                break
             }
         }
 
@@ -292,7 +292,7 @@ class MusicViewModel {
     }
 
     func playAllLibrarySongs(shuffle: Bool) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = shuffle ? "Shuffled Library" : "Library"
         currentArtistName = "All Songs"
@@ -303,6 +303,7 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
@@ -321,7 +322,7 @@ class MusicViewModel {
     }
 
     func playLibraryPlaylist(_ playlist: AppleMusicLibraryPlaylist) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = playlist.name
         currentArtistName = playlist.curatorName
@@ -332,12 +333,13 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
 
     func playLibraryAlbum(_ album: AppleMusicLibraryAlbum) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = album.title
         currentArtistName = album.artistName
@@ -348,6 +350,7 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
@@ -360,7 +363,7 @@ class MusicViewModel {
     }
 
     func playAlbumTrack(_ track: MusicTrackResult, in album: AppleMusicLibraryAlbum) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = track.title
         currentArtistName = track.artist
@@ -373,12 +376,13 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
 
     func playSearchResultsStartingAt(_ track: MusicTrackResult, from results: [MusicTrackResult]) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = track.title
         currentArtistName = track.artist
@@ -391,6 +395,7 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
@@ -403,7 +408,7 @@ class MusicViewModel {
     }
 
     func playAppleMusicPlaylist(_ playlist: MusicPlaylistResult) async {
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = playlist.name
         currentArtistName = playlist.curatorName
@@ -415,6 +420,7 @@ class MusicViewModel {
             showError(error)
         } else {
             isPlayingMusic = true
+            try? await Task.sleep(for: .milliseconds(300))
             syncFromAppleMusicPlayer()
         }
     }
@@ -422,7 +428,7 @@ class MusicViewModel {
     func playAppleMusicTrack(_ track: MusicTrackResult) async {
         guard let appleMusicID = track.appleMusicID else { return }
 
-        spotifyPreviewPlayer.stop()
+        stopSpotifyAndPrepareAppleMusic()
         playbackError = nil
         currentTrackTitle = track.title
         currentArtistName = track.artist
@@ -435,6 +441,7 @@ class MusicViewModel {
                 showError(error)
             } else {
                 isPlayingMusic = true
+                try? await Task.sleep(for: .milliseconds(300))
                 syncFromAppleMusicPlayer()
             }
         } else {
@@ -443,6 +450,7 @@ class MusicViewModel {
                 showError(error)
             } else {
                 isPlayingMusic = true
+                try? await Task.sleep(for: .milliseconds(300))
                 syncFromAppleMusicPlayer()
             }
         }
@@ -456,8 +464,12 @@ class MusicViewModel {
         }
 
         playbackError = nil
-        ApplicationMusicPlayer.shared.pause()
+        let player = ApplicationMusicPlayer.shared
+        player.pause()
+        player.queue.entries = []
         musicService.stopProgressTracking()
+        musicService.appleMusicPlaybackStatus = .stopped
+
         currentTrackTitle = track.title
         currentArtistName = track.artist
         currentArtworkURL = track.artworkURL
@@ -517,6 +529,14 @@ class MusicViewModel {
 
     private func playSpotifyTrackDirectly(_ track: SpotifyTrackResult) {
         playbackError = nil
+        let player = ApplicationMusicPlayer.shared
+        if player.state.playbackStatus == .playing {
+            player.pause()
+            player.queue.entries = []
+            musicService.stopProgressTracking()
+            musicService.appleMusicPlaybackStatus = .stopped
+        }
+
         currentTrackTitle = track.title
         currentArtistName = track.artist
         currentArtworkURL = track.artworkURL
@@ -611,13 +631,14 @@ class MusicViewModel {
             player.pause()
             isPlayingMusic = false
             musicService.stopProgressTracking()
-        } else {
+        } else if player.queue.entries.isEmpty == false {
             Task {
                 do {
+                    musicService.configureAudioSessionForAppleMusic()
                     try await player.play()
                     isPlayingMusic = true
                     musicService.startProgressTracking()
-                    try? await Task.sleep(for: .milliseconds(200))
+                    try? await Task.sleep(for: .milliseconds(300))
                     syncFromAppleMusicPlayer()
                 } catch {
                     showError(musicService.mapPlaybackError(error))
@@ -831,7 +852,14 @@ class MusicViewModel {
         savePrefService()
     }
 
+    private func stopSpotifyAndPrepareAppleMusic() {
+        spotifyPreviewPlayer.stop()
+        spotifyQueue = []
+        spotifyQueueIndex = -1
+    }
+
     private func syncFromAppleMusicPlayer() {
+        musicService.syncPlaybackState()
         musicService.syncQueueState()
         if let title = musicService.currentEntryTitle {
             currentTrackTitle = title
