@@ -143,22 +143,36 @@ class AuthenticationViewModel {
             case .failure(let error):
                 showErrorMessage(error.localizedDescription)
             }
-        case .failure:
-            showErrorMessage("Sign in with Apple failed. Please try again.")
+        case .failure(let error):
+            let nsError = error as NSError
+            if nsError.code == ASAuthorizationError.canceled.rawValue {
+                return
+            } else if nsError.code == ASAuthorizationError.notHandled.rawValue {
+                showErrorMessage("Sign in with Apple was not handled. Please try again.")
+            } else if nsError.code == ASAuthorizationError.notInteractive.rawValue {
+                showErrorMessage("Sign in with Apple requires interaction. Please try again.")
+            } else {
+                showErrorMessage("Sign in with Apple failed. Please try again.")
+            }
         }
     }
 
     func signInWithGoogle() {
         let clientID = Config.EXPO_PUBLIC_GOOGLE_CLIENT_ID
         guard !clientID.isEmpty else {
-            showErrorMessage("Google Sign-In is not configured.")
+            showErrorMessage("Google Sign-In is not configured. Please set up your Google Client ID.")
             return
         }
 
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let rootViewController = windowScene.windows.first?.rootViewController else {
+        guard let windowScene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let rootViewController = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? windowScene.windows.first?.rootViewController else {
             showErrorMessage("Unable to present Google Sign-In.")
             return
+        }
+
+        var topController = rootViewController
+        while let presented = topController.presentedViewController {
+            topController = presented
         }
 
         isGoogleLoading = true
@@ -167,7 +181,7 @@ class AuthenticationViewModel {
 
         Task {
             do {
-                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController)
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: topController)
                 let signInResult = authService.signInWithGoogle(user: result.user)
                 switch signInResult {
                 case .success:
@@ -175,14 +189,19 @@ class AuthenticationViewModel {
                 case .failure(let authError):
                     showErrorMessage(authError.localizedDescription)
                 }
-            } catch {
-                let nsError = error as NSError
-                if nsError.code == GIDSignInError.canceled.rawValue {
-                } else if nsError.code == GIDSignInError.hasNoAuthInKeychain.rawValue {
+            } catch let error as GIDSignInError {
+                switch error.code {
+                case .canceled:
+                    break
+                case .hasNoAuthInKeychain:
                     showErrorMessage("No previous Google session found. Please sign in.")
-                } else {
-                    showErrorMessage("Google Sign-In failed. Please try again.")
+                case .EMM:
+                    showErrorMessage("Enterprise mobility management error. Contact your admin.")
+                default:
+                    showErrorMessage("Google Sign-In failed: \(error.localizedDescription)")
                 }
+            } catch {
+                showErrorMessage("Google Sign-In failed. Please check your internet connection and try again.")
             }
             isGoogleLoading = false
         }
@@ -195,8 +214,9 @@ class AuthenticationViewModel {
         Task {
             do {
                 let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-                let _ = authService.signInWithGoogle(user: user)
-            } catch {}
+                _ = authService.signInWithGoogle(user: user)
+            } catch {
+            }
         }
     }
 
