@@ -108,7 +108,7 @@ class MusicViewModel {
     static let sleepTimerOptions: [Int] = [5, 10, 15, 30, 45, 60]
 
     var isAppleMusicSource: Bool {
-        spotifyPreviewPlayer.currentTrackID == nil && isPlayingMusic
+        !spotifyPreviewPlayer.hasTrack && isPlayingMusic
     }
 
     var filteredPlaylists: [StudyPlaylist] {
@@ -461,6 +461,30 @@ class MusicViewModel {
                 album: track.albumName
             )
         } else {
+            Task {
+                await fetchAndPlaySpotifyPreview(track)
+            }
+        }
+    }
+
+    private func fetchAndPlaySpotifyPreview(_ track: SpotifyTrackResult) async {
+        spotifyPreviewPlayer.isLoading = true
+        isPlayingMusic = true
+
+        if let previewURL = await musicService.fetchSpotifyTrackPreviewURL(trackID: track.id), !previewURL.isEmpty {
+            spotifyPreviewPlayer.play(
+                trackID: track.id,
+                previewURL: previewURL,
+                title: track.title,
+                artist: track.artist,
+                artworkURL: track.artworkURL,
+                album: track.albumName
+            )
+        } else {
+            spotifyPreviewPlayer.isLoading = false
+            isPlayingMusic = false
+            showError("No preview available for this track. Opening in Spotify...")
+            try? await Task.sleep(for: .milliseconds(800))
             openSpotifyTrack(track)
         }
     }
@@ -489,7 +513,7 @@ class MusicViewModel {
     }
 
     func togglePlayPause() {
-        if spotifyPreviewPlayer.isPlaying || spotifyPreviewPlayer.currentTrackID != nil {
+        if spotifyPreviewPlayer.isPlaying || spotifyPreviewPlayer.isPaused {
             spotifyPreviewPlayer.togglePlayPause()
             isPlayingMusic = spotifyPreviewPlayer.isPlaying
             return
