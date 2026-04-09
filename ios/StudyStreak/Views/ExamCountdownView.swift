@@ -8,7 +8,7 @@ struct ExamCountdownView: View {
     @State private var editingExam: Exam?
     @State private var appeared: Bool = false
     @State private var tick: Int = 0
-    @State private var showImportFromClassroom: Bool = false
+    @State private var showImportSheet: Bool = false
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -58,8 +58,12 @@ struct ExamCountdownView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
-                        Button {
-                            showImportFromClassroom = true
+                        Menu {
+                            Button {
+                                showImportSheet = true
+                            } label: {
+                                Label("Import from Platforms", systemImage: "square.and.arrow.down")
+                            }
                         } label: {
                             Image(systemName: "square.and.arrow.down")
                                 .font(.subheadline.weight(.semibold))
@@ -83,8 +87,8 @@ struct ExamCountdownView: View {
             .sheet(item: $editingExam) { exam in
                 AddExamCountdownView(viewModel: viewModel, editingExam: exam)
             }
-            .sheet(isPresented: $showImportFromClassroom) {
-                ImportExamsFromClassroomView(examViewModel: viewModel)
+            .sheet(isPresented: $showImportSheet) {
+                ImportExamsView(examViewModel: viewModel)
             }
             .onAppear {
                 withAnimation(.spring(response: 0.5)) {
@@ -135,9 +139,9 @@ struct ExamCountdownView: View {
             .tint(.orange)
 
             Button {
-                showImportFromClassroom = true
+                showImportSheet = true
             } label: {
-                Label("Import from Google Classroom", systemImage: "square.and.arrow.down")
+                Label("Import from Classroom / Brightspace", systemImage: "square.and.arrow.down")
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
@@ -313,7 +317,9 @@ struct ExamCountdownView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 18)
 
-                HStack {
+                HStack(spacing: 8) {
+                    motivationalBadge(for: exam)
+                    Spacer()
                     HStack(spacing: 4) {
                         Text("Tap for details")
                             .font(.caption2.weight(.medium))
@@ -322,6 +328,7 @@ struct ExamCountdownView: View {
                     }
                     .foregroundStyle(.tertiary)
                 }
+                .padding(.horizontal, 20)
                 .padding(.bottom, 14)
             }
             .background(
@@ -396,6 +403,56 @@ struct ExamCountdownView: View {
             .font(.system(size: 22, weight: .bold, design: .rounded))
             .foregroundStyle(color.opacity(0.3))
             .offset(y: -4)
+    }
+
+    private func motivationalBadge(for exam: Exam) -> some View {
+        let days = exam.daysUntil
+        let prep = exam.preparationProgress
+        let message: String
+        let icon: String
+        let badgeColor: Color
+
+        if days == 0 {
+            message = "Exam day! You got this!"
+            icon = "bolt.fill"
+            badgeColor = .red
+        } else if days == 1 && prep >= 0.7 {
+            message = "Well prepared!"
+            icon = "star.fill"
+            badgeColor = .green
+        } else if days == 1 {
+            message = "Last push!"
+            icon = "flame.fill"
+            badgeColor = .orange
+        } else if days <= 3 && prep < 0.3 {
+            message = "Time to focus"
+            icon = "exclamationmark.triangle.fill"
+            badgeColor = .red
+        } else if prep >= 0.8 {
+            message = "On track"
+            icon = "checkmark.seal.fill"
+            badgeColor = .green
+        } else if exam.studyStreakDays >= 3 {
+            message = "\(exam.studyStreakDays)d streak!"
+            icon = "flame.fill"
+            badgeColor = .orange
+        } else {
+            message = "Keep going"
+            icon = "arrow.up.right"
+            badgeColor = .blue
+        }
+
+        return HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .bold))
+            Text(message)
+                .font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(badgeColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(badgeColor.opacity(0.1))
+        .clipShape(Capsule())
     }
 
     // MARK: - Weekly Activity Chart

@@ -326,6 +326,75 @@ class ExamCountdownViewModel {
         exams.contains { $0.title.lowercased() == workTitle.lowercased() }
     }
 
+    func importFromBrightspaceQuiz(_ quiz: BSQuiz, courseName: String) {
+        let title = quiz.name ?? "Quiz"
+        guard !isAlreadyImported(workTitle: title) else { return }
+
+        let examType = detectExamType(from: title)
+        let colors = ["blue", "purple", "orange", "green", "teal", "indigo", "pink", "mint"]
+        let colorIndex = abs(courseName.hashValue) % colors.count
+
+        let exam = Exam(
+            title: title,
+            subjectName: courseName,
+            date: quiz.dueAsDate ?? Date().addingTimeInterval(86400 * 7),
+            notes: quiz.description?.text ?? "",
+            examType: examType,
+            colorName: colors[colorIndex]
+        )
+        addExam(exam)
+    }
+
+    func importFromBrightspaceDropbox(_ folder: BSDropboxFolder, courseName: String) {
+        let title = folder.name
+        guard !isAlreadyImported(workTitle: title) else { return }
+
+        let examType = detectExamType(from: title)
+        let colors = ["blue", "purple", "orange", "green", "teal", "indigo", "pink", "mint"]
+        let colorIndex = abs(courseName.hashValue) % colors.count
+
+        let exam = Exam(
+            title: title,
+            subjectName: courseName,
+            date: folder.dueAsDate ?? Date().addingTimeInterval(86400 * 7),
+            notes: folder.instructions?.text ?? "",
+            examType: examType,
+            colorName: colors[colorIndex]
+        )
+        addExam(exam)
+    }
+
+    func importFromBrightspaceEvent(_ event: BSCalendarEvent, courseName: String) {
+        let title = event.title ?? "Event"
+        guard !isAlreadyImported(workTitle: title) else { return }
+
+        let examType = detectExamType(from: title)
+        let colors = ["blue", "purple", "orange", "green", "teal", "indigo", "pink", "mint"]
+        let colorIndex = abs(courseName.hashValue) % colors.count
+
+        let exam = Exam(
+            title: title,
+            subjectName: courseName,
+            date: event.startAsDate ?? Date().addingTimeInterval(86400 * 7),
+            notes: event.description ?? "",
+            examType: examType,
+            colorName: colors[colorIndex]
+        )
+        addExam(exam)
+    }
+
+    private func detectExamType(from title: String) -> ExamType {
+        let lower = title.lowercased()
+        if lower.contains("quiz") { return .quiz }
+        if lower.contains("midterm") { return .midterm }
+        if lower.contains("final") { return .final_ }
+        if lower.contains("test") { return .test }
+        if lower.contains("project") { return .project }
+        if lower.contains("present") { return .presentation }
+        if lower.contains("lab") { return .lab }
+        return .test
+    }
+
     private func loadExams() {
         if let decoded = database.loadCollection(forKey: examsKey, as: [Exam].self) {
             exams = decoded
