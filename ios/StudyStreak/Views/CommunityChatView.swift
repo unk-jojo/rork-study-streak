@@ -4,6 +4,7 @@ struct CommunityChatView: View {
     @State private var viewModel = CommunityChatViewModel()
     @State private var selectedChannel: CommunityChannel?
     @State private var animateHeader: Bool = false
+    @State private var showCreatePost: Bool = false
     @State private var showCreateChannel: Bool = false
     @State private var showOnlineUsers: Bool = false
 
@@ -38,13 +39,28 @@ struct CommunityChatView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showCreateChannel = true
+                    Menu {
+                        Button {
+                            showCreatePost = true
+                        } label: {
+                            Label("New Post", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            showCreateChannel = true
+                        } label: {
+                            Label("New Channel", systemImage: "plus.bubble")
+                        }
                     } label: {
                         Image(systemName: "plus.bubble.fill")
                             .symbolRenderingMode(.hierarchical)
                     }
                 }
+            }
+            .sheet(isPresented: $showCreatePost) {
+                CreatePostSheet(viewModel: viewModel)
+            }
+            .sheet(isPresented: $showCreateChannel) {
+                CreateChannelSheet(viewModel: viewModel)
             }
             .onAppear {
                 withAnimation(.spring(duration: 0.6)) {
@@ -373,6 +389,223 @@ private struct CategoryChip: View {
             .padding(.vertical, 8)
             .background(isSelected ? Color.blue : Color(.tertiarySystemFill))
             .clipShape(Capsule())
+        }
+    }
+}
+
+private struct CreatePostSheet: View {
+    @Bindable var viewModel: CommunityChatViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var postText: String = ""
+    @State private var selectedChannelId: UUID?
+    @FocusState private var isTextFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Post to Channel")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(viewModel.channels) { channel in
+                                    let isSelected = selectedChannelId == channel.id
+                                    Button {
+                                        selectedChannelId = channel.id
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: channel.icon)
+                                                .font(.system(size: 11))
+                                            Text(channel.name)
+                                                .font(.subheadline.weight(.medium))
+                                        }
+                                        .foregroundStyle(isSelected ? .white : .primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(isSelected ? Color.fromName(channel.colorName) : Color(.tertiarySystemFill))
+                                        .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
+                        .contentMargins(.horizontal, 0)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Your Message")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        TextField("What's on your mind?", text: $postText, axis: .vertical)
+                            .font(.body)
+                            .lineLimit(3...10)
+                            .padding(14)
+                            .background(Color(.tertiarySystemFill))
+                            .clipShape(.rect(cornerRadius: 14))
+                            .focused($isTextFocused)
+                    }
+                }
+                .padding(20)
+
+                Spacer()
+            }
+            .navigationTitle("New Post")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Post") {
+                        guard let channelId = selectedChannelId else { return }
+                        let trimmed = postText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        viewModel.createPost(channelId: channelId, text: trimmed)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(selectedChannelId == nil || postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                selectedChannelId = viewModel.channels.first?.id
+                isTextFocused = true
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct CreateChannelSheet: View {
+    @Bindable var viewModel: CommunityChatViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var channelName: String = ""
+    @State private var channelDescription: String = ""
+    @State private var selectedIcon: String = "bubble.left.fill"
+    @State private var selectedColor: String = "blue"
+    @State private var selectedCategory: CommunityChannel.ChannelCategory = .general
+
+    private let iconOptions = [
+        "bubble.left.fill", "book.fill", "lightbulb.fill", "flask.fill",
+        "music.note", "paintbrush.fill", "gamecontroller.fill", "globe",
+        "heart.fill", "star.fill", "bolt.fill", "leaf.fill",
+        "graduationcap.fill", "laptopcomputer", "pencil.and.outline", "trophy.fill"
+    ]
+
+    private let colorOptions = [
+        "blue", "purple", "orange", "green", "red", "pink", "teal", "indigo", "cyan", "yellow"
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Channel Name", text: $channelName)
+                    TextField("Description", text: $channelDescription, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+
+                Section("Category") {
+                    Picker("Category", selection: $selectedCategory) {
+                        ForEach(CommunityChannel.ChannelCategory.allCases, id: \.self) { cat in
+                            Label(cat.rawValue, systemImage: cat.icon)
+                                .tag(cat)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                Section("Icon") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 10) {
+                        ForEach(iconOptions, id: \.self) { icon in
+                            let isSelected = selectedIcon == icon
+                            Button {
+                                selectedIcon = icon
+                            } label: {
+                                Image(systemName: icon)
+                                    .font(.body)
+                                    .foregroundStyle(isSelected ? .white : .primary)
+                                    .frame(width: 36, height: 36)
+                                    .background(isSelected ? Color.fromName(selectedColor) : Color(.tertiarySystemFill))
+                                    .clipShape(.rect(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }
+
+                Section("Color") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 10), spacing: 10) {
+                        ForEach(colorOptions, id: \.self) { color in
+                            let isSelected = selectedColor == color
+                            Button {
+                                selectedColor = color
+                            } label: {
+                                Circle()
+                                    .fill(Color.fromName(color))
+                                    .frame(width: 28, height: 28)
+                                    .overlay {
+                                        if isSelected {
+                                            Circle()
+                                                .strokeBorder(.white, lineWidth: 2.5)
+                                        }
+                                    }
+                                    .shadow(color: isSelected ? Color.fromName(color).opacity(0.4) : .clear, radius: 4)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: selectedIcon)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.fromName(selectedColor).gradient)
+                            .clipShape(.rect(cornerRadius: 12))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(channelName.isEmpty ? "Channel Name" : channelName)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(channelName.isEmpty ? .tertiary : .primary)
+                            Text(channelDescription.isEmpty ? "Channel description" : channelDescription)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                } header: {
+                    Text("Preview")
+                }
+            }
+            .navigationTitle("New Channel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        let name = channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let desc = channelDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !name.isEmpty else { return }
+                        viewModel.createChannel(
+                            name: name,
+                            description: desc.isEmpty ? "A new community channel" : desc,
+                            icon: selectedIcon,
+                            colorName: selectedColor,
+                            category: selectedCategory
+                        )
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(channelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
         }
     }
 }

@@ -116,6 +116,36 @@ class CommunityChatViewModel {
         saveChannels()
     }
 
+    func createChannel(name: String, description: String, icon: String, colorName: String, category: CommunityChannel.ChannelCategory) {
+        let channel = CommunityChannel(
+            name: name,
+            icon: icon,
+            description: description,
+            colorName: colorName,
+            memberCount: 1,
+            category: category
+        )
+        channels.insert(channel, at: 0)
+        saveChannels()
+    }
+
+    func createPost(channelId: UUID, text: String, messageType: CommunityMessage.MessageType = .text) {
+        guard let index = channels.firstIndex(where: { $0.id == channelId }) else { return }
+        let message = CommunityMessage(
+            senderName: "You",
+            senderEmoji: "🎓",
+            senderBadge: "⚡",
+            text: text,
+            isCurrentUser: true,
+            messageType: messageType
+        )
+        channels[index].messages.append(message)
+        channels[index].lastMessagePreview = text
+        channels[index].lastMessageTime = Date()
+        saveChannels()
+        simulateReply(channelId: channelId)
+    }
+
     func toggleMessagePin(channelId: UUID, messageId: UUID) {
         guard let cIdx = channels.firstIndex(where: { $0.id == channelId }),
               let mIdx = channels[cIdx].messages.firstIndex(where: { $0.id == messageId }) else { return }
