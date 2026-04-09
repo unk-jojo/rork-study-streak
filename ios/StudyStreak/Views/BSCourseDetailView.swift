@@ -7,6 +7,8 @@ struct BSCourseDetailView: View {
 
     @State private var selectedSection: CourseSection = .overview
     @State private var animateGrades: Bool = false
+    @State private var submissionTarget: (orgUnitId: Int, folder: BSDropboxFolder, courseName: String)?
+    @State private var showSubmissionSheet: Bool = false
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -71,6 +73,21 @@ struct BSCourseDetailView: View {
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.6).delay(0.2)) { animateGrades = true }
+        }
+        .sheet(isPresented: $showSubmissionSheet) {
+            if let target = submissionTarget {
+                BrightspaceSubmissionView(
+                    orgUnitId: target.orgUnitId,
+                    folderId: target.folder.id,
+                    folderName: target.folder.name,
+                    courseName: target.courseName,
+                    dueDate: target.folder.formattedDueDate,
+                    instructions: target.folder.instructions?.text,
+                    viewModel: viewModel
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -908,51 +925,82 @@ struct BSCourseDetailView: View {
     }
 
     private func courseAssignmentRow(_ folder: BSDropboxFolder, isPast: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            let urgency = assignmentUrgency(folder)
-            RoundedRectangle(cornerRadius: 3)
-                .fill(isPast ? Color.secondary.opacity(0.3) : urgencyColor(urgency))
-                .frame(width: 4, height: 44)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(folder.name)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                    .foregroundStyle(isPast ? .secondary : .primary)
-                if let due = folder.formattedDueDate {
-                    Label(due, systemImage: "calendar")
-                        .font(.caption)
-                        .foregroundStyle(isPast ? Color.secondary : urgencyColor(urgency))
-                }
-            }
-
-            Spacer()
-
-            if !isPast {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
                 let urgency = assignmentUrgency(folder)
-                if urgency == .overdue {
-                    Text("OVERDUE")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.red.opacity(0.08))
-                        .clipShape(Capsule())
-                } else if urgency == .urgent {
-                    if let due = folder.dueAsDate {
-                        let hours = Int(due.timeIntervalSince(Date()) / 3600)
-                        Text(hours < 1 ? "<1h" : "\(hours)h")
-                            .font(.system(size: 9, weight: .heavy).monospacedDigit())
-                            .foregroundStyle(.orange)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(isPast ? Color.secondary.opacity(0.3) : urgencyColor(urgency))
+                    .frame(width: 4, height: 44)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(folder.name)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(2)
+                        .foregroundStyle(isPast ? .secondary : .primary)
+                    if let due = folder.formattedDueDate {
+                        Label(due, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(isPast ? Color.secondary : urgencyColor(urgency))
+                    }
+                    if let instructions = folder.instructions?.text, !instructions.isEmpty {
+                        Text(instructions)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer()
+
+                if !isPast {
+                    let urgency = assignmentUrgency(folder)
+                    if urgency == .overdue {
+                        Text("OVERDUE")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.red)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.orange.opacity(0.08))
+                            .background(Color.red.opacity(0.08))
                             .clipShape(Capsule())
+                    } else if urgency == .urgent {
+                        if let due = folder.dueAsDate {
+                            let hours = Int(due.timeIntervalSince(Date()) / 3600)
+                            Text(hours < 1 ? "<1h" : "\(hours)h")
+                                .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.orange.opacity(0.08))
+                                .clipShape(Capsule())
+                        }
                     }
                 }
             }
+            .padding(12)
+
+            if !isPast {
+                Divider().padding(.horizontal, 12)
+
+                Button {
+                    submissionTarget = (orgUnitId: orgId, folder: folder, courseName: enrollment.orgUnit.name)
+                    showSubmissionSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.up.doc.fill")
+                            .font(.caption.weight(.semibold))
+                        Text("Submit Homework")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(courseColor)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
         }
-        .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 12))
     }

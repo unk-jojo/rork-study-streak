@@ -957,6 +957,10 @@ struct BrightspaceView: View {
                     syncingBanner
                 }
 
+                if !viewModel.gradeChanges.isEmpty && !viewModel.isSyncing {
+                    gradeChangesBanner
+                }
+
                 if let error = viewModel.errorMessage, !viewModel.isSyncing {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -1244,6 +1248,7 @@ struct BrightspaceView: View {
     private func tabBadge(for tab: BrightspaceViewModel.BrightspaceTab) -> Int {
         switch tab {
         case .upcoming: return viewModel.totalOverdueCount
+        case .grades: return viewModel.newGradeCount
         case .news: return viewModel.unreadNewsCount
         default: return 0
         }
@@ -1260,6 +1265,114 @@ struct BrightspaceView: View {
         }
     }
 
+    // MARK: - Grade Changes Banner
+
+    private var gradeChangesBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(Color.green.opacity(0.12))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "bell.badge.fill")
+                        .font(.body)
+                        .foregroundStyle(.green)
+                        .symbolEffect(.bounce, value: viewModel.gradeChanges.count)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viewModel.newGradeCount > 0 ? "\(viewModel.newGradeCount) New Grade\(viewModel.newGradeCount == 1 ? "" : "s") Posted" : "Grade Updates")
+                        .font(.subheadline.weight(.bold))
+                    Text("Since your last sync")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    viewModel.clearGradeChanges()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                        .padding(6)
+                        .background(Color(.tertiarySystemGroupedBackground))
+                        .clipShape(Circle())
+                }
+            }
+
+            ForEach(Array(viewModel.gradeChanges.prefix(3).enumerated()), id: \.offset) { _, change in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.green)
+                        .frame(width: 3, height: 32)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(change.itemName)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(change.courseName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    if let oldPct = change.oldPct {
+                        HStack(spacing: 4) {
+                            Text("\(Int(oldPct))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .strikethrough()
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.tertiary)
+                            Text("\(Int(change.newPct))%")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(change.newPct >= 80 ? .green : change.newPct >= 60 ? .orange : .red)
+                        }
+                    } else {
+                        HStack(spacing: 3) {
+                            Text("NEW")
+                                .font(.system(size: 8, weight: .heavy))
+                                .foregroundStyle(.green)
+                            Text("\(Int(change.newPct))%")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(change.newPct >= 80 ? .green : change.newPct >= 60 ? .orange : .red)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.green.opacity(0.08))
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+
+            if viewModel.gradeChanges.count > 3 {
+                Button {
+                    withAnimation(.snappy) { viewModel.selectedTab = .grades }
+                } label: {
+                    Text("+ \(viewModel.gradeChanges.count - 3) more")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.green.opacity(0.2), lineWidth: 1)
+                )
+        )
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .sensoryFeedback(.success, trigger: viewModel.gradeChanges.count)
+    }
+
     // MARK: - Dashboard
 
     @ViewBuilder
@@ -1270,6 +1383,10 @@ struct BrightspaceView: View {
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
             } else if let next = viewModel.nextDeadline {
                 nextDeadlineBanner(folder: next.folder, courseName: next.courseName, timeRemaining: next.timeRemaining)
+            }
+
+            if !viewModel.activeCourses.isEmpty {
+                semesterAtAGlanceCard
             }
 
             if !viewModel.activeCourses.isEmpty {
@@ -1416,6 +1533,129 @@ struct BrightspaceView: View {
             .clipShape(Capsule())
         }
         .sensoryFeedback(.impact(weight: .light), trigger: label)
+    }
+
+    // MARK: - Semester At A Glance
+
+    private var semesterAtAGlanceCard: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 6) {
+                Image(systemName: "graduationcap.fill")
+                    .font(.caption)
+                    .foregroundStyle(.indigo)
+                Text("Semester Overview")
+                    .font(.subheadline.bold())
+                Spacer()
+                if let gpa = viewModel.estimatedSemesterGPA {
+                    Text(String(format: "%.2f GPA", gpa))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(gpa >= 3.5 ? .green : gpa >= 2.5 ? .blue : .orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((gpa >= 3.5 ? Color.green : gpa >= 2.5 ? Color.blue : Color.orange).opacity(0.1))
+                        .clipShape(Capsule())
+                }
+            }
+
+            HStack(spacing: 0) {
+                semesterStatPill(
+                    value: "\(viewModel.activeCourses.count)",
+                    label: "Courses",
+                    icon: "book.closed.fill",
+                    color: .blue
+                )
+                semesterStatPill(
+                    value: "\(viewModel.totalGradedItems)",
+                    label: "Graded",
+                    icon: "checkmark.circle.fill",
+                    color: .green
+                )
+                semesterStatPill(
+                    value: "\(viewModel.thisWeekAssignmentCount)",
+                    label: "This Week",
+                    icon: "calendar.badge.clock",
+                    color: .orange
+                )
+                semesterStatPill(
+                    value: "\(viewModel.totalNewsCount)",
+                    label: "News",
+                    icon: "megaphone.fill",
+                    color: .teal
+                )
+            }
+
+            let coursesWithGrades = viewModel.activeCourses.compactMap { enrollment -> (name: String, avg: Double, color: Color)? in
+                guard let avg = viewModel.courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+                let colors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
+                let color = colors[abs(enrollment.orgUnit.id.hashValue) % colors.count]
+                let shortName = enrollment.orgUnit.name.count > 20 ? String(enrollment.orgUnit.name.prefix(18)) + "…" : enrollment.orgUnit.name
+                return (name: shortName, avg: avg, color: color)
+            }
+            if !coursesWithGrades.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(Array(coursesWithGrades.enumerated()), id: \.offset) { _, course in
+                        HStack(spacing: 10) {
+                            Text(course.name)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .fill(Color(.tertiarySystemGroupedBackground))
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .fill(course.color.opacity(0.7))
+                                        .frame(width: geo.size.width * min(course.avg / 100, 1.0))
+                                }
+                            }
+                            .frame(width: 80, height: 6)
+
+                            Text("\(Int(course.avg))%")
+                                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                .foregroundStyle(course.avg >= 80 ? .green : course.avg >= 60 ? .orange : .red)
+                                .frame(width: 32, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.indigo.opacity(0.15), .purple.opacity(0.08)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
+        )
+    }
+
+    private func semesterStatPill(value: String, label: String, icon: String, color: Color) -> some View {
+        VStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.1))
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(color)
+            }
+            Text(value)
+                .font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(value == "0" ? .tertiary : .primary)
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Workload Card

@@ -44,6 +44,9 @@ class BrightspaceViewModel {
     var submissionError: String?
     var submissionSuccess: Bool = false
     var dropboxSubmissions: [String: [BSDropboxSubmission]] = [:]
+    var previousGradeValues: [Int: [BSGradeValue]] = [:]
+    var newGradeCount: Int = 0
+    var gradeChanges: [(courseName: String, itemName: String, oldPct: Double?, newPct: Double)] = []
 
     enum UpcomingFilter: String, CaseIterable {
         case all = "All"
@@ -305,6 +308,8 @@ class BrightspaceViewModel {
         failedCourseLoads = 0
         errorMessage = nil
         sessionExpiredHandled = false
+        newGradeCount = 0
+        gradeChanges = []
         defer {
             isSyncing = false
             lastSyncedAt = Date()
@@ -446,6 +451,7 @@ class BrightspaceViewModel {
         guard !sessionExpiredHandled else { return }
         do {
             let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
+            detectGradeChanges(orgUnitId: orgUnitId, newGrades: grades)
             gradeValues[orgUnitId] = grades
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
@@ -453,12 +459,46 @@ class BrightspaceViewModel {
             try? await Task.sleep(for: .seconds(1))
             do {
                 let grades = try await service.fetchGradeValues(orgUnitId: orgUnitId)
+                detectGradeChanges(orgUnitId: orgUnitId, newGrades: grades)
                 gradeValues[orgUnitId] = grades
             } catch {
                 gradeValues[orgUnitId] = gradeValues[orgUnitId] ?? []
                 failedCourseLoads += 1
             }
         }
+    }
+
+    private func detectGradeChanges(orgUnitId: Int, newGrades: [BSGradeValue]) {
+        let oldGrades = gradeValues[orgUnitId] ?? []
+        guard !oldGrades.isEmpty else {
+            previousGradeValues[orgUnitId] = newGrades
+            return
+        }
+        let courseName = activeCourses.first(where: { $0.orgUnit.id == orgUnitId })?.orgUnit.name ?? "Course"
+        let oldMap = Dictionary(uniqueKeysWithValues: oldGrades.compactMap { g -> (Int, BSGradeValue)? in
+            guard g.gradeObjectIdentifier != nil else { return nil }
+            return (g.id, g)
+        })
+        for newGrade in newGrades {
+            guard let newPct = newGrade.percentage else { continue }
+            if let old = oldMap[newGrade.id] {
+                if old.pointsNumerator == nil && newGrade.pointsNumerator != nil {
+                    newGradeCount += 1
+                    gradeChanges.append((courseName: courseName, itemName: newGrade.gradeObjectName ?? "Grade Item", oldPct: nil, newPct: newPct))
+                } else if let oldPct = old.percentage, abs(oldPct - newPct) > 0.01 {
+                    gradeChanges.append((courseName: courseName, itemName: newGrade.gradeObjectName ?? "Grade Item", oldPct: oldPct, newPct: newPct))
+                }
+            } else if newGrade.pointsNumerator != nil {
+                newGradeCount += 1
+                gradeChanges.append((courseName: courseName, itemName: newGrade.gradeObjectName ?? "Grade Item", oldPct: nil, newPct: newPct))
+            }
+        }
+        previousGradeValues[orgUnitId] = newGrades
+    }
+
+    func clearGradeChanges() {
+        newGradeCount = 0
+        gradeChanges = []
     }
 
     func loadDropboxFolders(for orgUnitId: Int) async {
