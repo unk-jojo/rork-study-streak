@@ -109,6 +109,46 @@ class ClassScheduleViewModel {
         todayStudySlots.reduce(0) { $0 + $1.durationMinutes }
     }
 
+    var nextUpcomingClass: ClassPeriod? {
+        let cal = Calendar.current
+        let nowMins = cal.component(.hour, from: Date()) * 60 + cal.component(.minute, from: Date())
+        return classesForSelectedDay.first { cp in
+            let startMins = cal.component(.hour, from: cp.startTime) * 60 + cal.component(.minute, from: cp.startTime)
+            return startMins > nowMins
+        }
+    }
+
+    var activeClass: ClassPeriod? {
+        guard selectedDay == Weekday.current() else { return nil }
+        let cal = Calendar.current
+        let nowMins = cal.component(.hour, from: Date()) * 60 + cal.component(.minute, from: Date())
+        return classesForSelectedDay.first { cp in
+            let startMins = cal.component(.hour, from: cp.startTime) * 60 + cal.component(.minute, from: cp.startTime)
+            let endMins = cal.component(.hour, from: cp.endTime) * 60 + cal.component(.minute, from: cp.endTime)
+            return nowMins >= startMins && nowMins < endMins
+        }
+    }
+
+    func classCountForDay(_ day: Weekday) -> Int {
+        classes.filter { $0.days.contains(day) }.count
+    }
+
+    func totalMinutesForDay(_ day: Weekday) -> Int {
+        classes.filter { $0.days.contains(day) }.reduce(0) { $0 + $1.durationMinutes }
+    }
+
+    var busiestDay: Weekday? {
+        Weekday.allCases.max(by: { classCountForDay($0) < classCountForDay($1) })
+    }
+
+    var totalWeeklyClasses: Int {
+        Weekday.allCases.reduce(0) { $0 + classCountForDay($1) }
+    }
+
+    var totalWeeklyMinutes: Int {
+        Weekday.allCases.reduce(0) { $0 + totalMinutesForDay($1) }
+    }
+
     func addClass(_ classPeriod: ClassPeriod) {
         classes.append(classPeriod)
         saveClasses()
