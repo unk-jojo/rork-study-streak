@@ -11,6 +11,8 @@ struct BSCourseDetailView: View {
     @State private var showSubmissionSheet: Bool = false
     @State private var showGradeGoalSheet: Bool = false
     @State private var gradeGoalInput: Double = 80
+    @State private var showNoteEditor: Bool = false
+    @State private var noteText: String = ""
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -65,6 +67,19 @@ struct BSCourseDetailView: View {
                     } label: {
                         Label(viewModel.gradeGoal(for: orgId) != nil ? "Edit Grade Goal" : "Set Grade Goal", systemImage: "target")
                     }
+                    Button {
+                        showNoteEditor = true
+                    } label: {
+                        Label(viewModel.courseNote(for: orgId).isEmpty ? "Add Note" : "Edit Note", systemImage: "note.text")
+                    }
+                    Button {
+                        viewModel.toggleNotificationsPersistent(for: orgId)
+                    } label: {
+                        Label(
+                            viewModel.isNotificationsEnabled(for: orgId) ? "Mute Notifications" : "Enable Notifications",
+                            systemImage: viewModel.isNotificationsEnabled(for: orgId) ? "bell.slash" : "bell.fill"
+                        )
+                    }
                     Divider()
                     if let baseURL = BrightspaceService.shared.institutionBaseURL,
                        let url = URL(string: "\(baseURL)/d2l/home/\(orgId)") {
@@ -104,6 +119,7 @@ struct BSCourseDetailView: View {
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.6).delay(0.2)) { animateGrades = true }
+            noteText = viewModel.courseNote(for: orgId)
         }
         .sheet(isPresented: $showSubmissionSheet) {
             if let target = submissionTarget {
@@ -119,6 +135,17 @@ struct BSCourseDetailView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
+        }
+        .sheet(isPresented: $showNoteEditor) {
+            BSCourseNoteSheet(
+                courseName: enrollment.orgUnit.name,
+                noteText: $noteText,
+                onSave: {
+                    viewModel.setCourseNote(noteText, for: orgId)
+                }
+            )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showGradeGoalSheet) {
             BSGradeGoalSheet(
@@ -318,6 +345,10 @@ struct BSCourseDetailView: View {
 
     private var overviewSection: some View {
         VStack(spacing: 14) {
+            if !viewModel.courseNote(for: orgId).isEmpty {
+                courseNoteCard
+            }
+
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 overviewStatCard(
                     icon: "chart.bar.fill",
@@ -371,6 +402,28 @@ struct BSCourseDetailView: View {
 
             if let goal = viewModel.gradeGoal(for: orgId) {
                 gradeGoalProgressCard(goal: goal)
+            }
+
+            if !viewModel.isNotificationsEnabled(for: orgId) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bell.slash.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Notifications muted for this course")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        viewModel.toggleNotificationsPersistent(for: orgId)
+                    } label: {
+                        Text("Unmute")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(courseColor)
+                    }
+                }
+                .padding(12)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 12))
             }
 
             let courseQuizzes = viewModel.quizzesForCourse(orgId).filter { ($0.dueAsDate ?? .distantPast) > Date() }
@@ -640,6 +693,39 @@ struct BSCourseDetailView: View {
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private var courseNoteCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "note.text")
+                    .font(.caption)
+                    .foregroundStyle(courseColor)
+                Text("My Note")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button {
+                    showNoteEditor = true
+                } label: {
+                    Image(systemName: "pencil.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(viewModel.courseNote(for: orgId))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(courseColor.opacity(0.15), lineWidth: 1)
+                )
+        )
     }
 
     private func lhsDate(for item: BSNewsItem) -> Date {
@@ -1300,18 +1386,30 @@ struct BSCourseDetailView: View {
     }
 
     private func courseAssignmentRow(_ folder: BSDropboxFolder, isPast: Bool = false) -> some View {
-        VStack(spacing: 0) {
+        let isCompleted = viewModel.isAssignmentCompleted(folder.id)
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 let urgency = assignmentUrgency(folder)
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(isPast ? Color.secondary.opacity(0.3) : urgencyColor(urgency))
-                    .frame(width: 4, height: 44)
+
+                Button {
+                    if isCompleted {
+                        viewModel.unmarkAssignmentCompleted(folder.id)
+                    } else {
+                        viewModel.markAssignmentCompleted(folder.id)
+                    }
+                } label: {
+                    Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isCompleted ? .green : Color(.tertiaryLabel))
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: isCompleted)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(folder.name)
                         .font(.subheadline.weight(.medium))
                         .lineLimit(2)
-                        .foregroundStyle(isPast ? .secondary : .primary)
+                        .foregroundStyle(isCompleted || isPast ? .secondary : .primary)
+                        .strikethrough(isCompleted, color: .secondary)
                     if let due = folder.formattedDueDate {
                         Label(due, systemImage: "calendar")
                             .font(.caption)
@@ -1937,6 +2035,78 @@ struct BSGradeGoalSheet: View {
             }
             .padding(.top, 24)
             .navigationTitle("Grade Goal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct BSCourseNoteSheet: View {
+    let courseName: String
+    @Binding var noteText: String
+    let onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                VStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.blue.opacity(0.12))
+                            .frame(width: 56, height: 56)
+                        Image(systemName: "note.text")
+                            .font(.system(size: 24))
+                            .foregroundStyle(.blue)
+                    }
+                    Text(courseName)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                TextEditor(text: $noteText)
+                    .font(.body)
+                    .frame(minHeight: 120)
+                    .padding(12)
+                    .background(Color(.tertiarySystemGroupedBackground))
+                    .clipShape(.rect(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Color(.separator).opacity(0.3), lineWidth: 0.5)
+                    )
+
+                HStack(spacing: 4) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.yellow)
+                    Text("Add reminders, instructor info, or study tips for this course.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    onSave()
+                    dismiss()
+                } label: {
+                    Text("Save Note")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Color.blue.gradient)
+                        .clipShape(.rect(cornerRadius: 14))
+                }
+            }
+            .padding()
+            .padding(.top, 8)
+            .navigationTitle("Course Note")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

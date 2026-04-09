@@ -51,6 +51,10 @@ class BrightspaceViewModel {
     var pinnedCourseIds: Set<Int> = []
     var gradeGoals: [Int: Double] = [:]
     var assignmentReminders: [Int: Date] = [:]
+    var studyStreak: Int = 0
+    var lastStudyDate: Date?
+    var courseNotes: [Int: String] = [:]
+    var completedAssignmentIds: Set<Int> = []
 
     enum UpcomingFilter: String, CaseIterable {
         case all = "All"
@@ -77,6 +81,11 @@ class BrightspaceViewModel {
     private let recentSchoolsKey = "bs_recent_schools"
     private let pinnedCoursesKey = "bs_pinned_courses"
     private let gradeGoalsKey = "bs_grade_goals"
+    private let studyStreakKey = "bs_study_streak"
+    private let lastStudyDateKey = "bs_last_study_date"
+    private let courseNotesKey = "bs_course_notes"
+    private let completedAssignmentsKey = "bs_completed_assignments"
+    private let notificationPrefsKey = "bs_notification_prefs"
 
     init() {
         isSignedIn = service.isSignedIn
@@ -86,6 +95,10 @@ class BrightspaceViewModel {
         loadRecentSchools()
         loadPinnedCourses()
         loadGradeGoals()
+        loadStudyStreak()
+        loadCourseNotes()
+        loadCompletedAssignments()
+        loadNotificationPrefs()
         if isSignedIn {
             service.restoreSavedCookies()
         }
@@ -857,6 +870,227 @@ class BrightspaceViewModel {
 
     func removeReminder(for folderId: Int) {
         assignmentReminders.removeValue(forKey: folderId)
+    }
+
+    // MARK: - Study Streak
+
+    func recordStudyActivity() {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+
+        if let lastDate = lastStudyDate {
+            let lastDay = cal.startOfDay(for: lastDate)
+            if lastDay == today { return }
+            let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+            if lastDay == yesterday {
+                studyStreak += 1
+            } else {
+                studyStreak = 1
+            }
+        } else {
+            studyStreak = 1
+        }
+        lastStudyDate = Date()
+        saveStudyStreak()
+    }
+
+    private func saveStudyStreak() {
+        DatabaseService.shared.setDouble(Double(studyStreak), forKey: studyStreakKey)
+        if let date = lastStudyDate {
+            DatabaseService.shared.setDouble(date.timeIntervalSince1970, forKey: lastStudyDateKey)
+        }
+    }
+
+    private func loadStudyStreak() {
+        studyStreak = Int(DatabaseService.shared.getDouble(forKey: studyStreakKey))
+        let ts = DatabaseService.shared.getDouble(forKey: lastStudyDateKey)
+        if ts > 0 {
+            lastStudyDate = Date(timeIntervalSince1970: ts)
+            let cal = Calendar.current
+            let today = cal.startOfDay(for: Date())
+            let lastDay = cal.startOfDay(for: lastStudyDate!)
+            let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+            if lastDay != today && lastDay != yesterday {
+                studyStreak = 0
+                saveStudyStreak()
+            }
+        }
+    }
+
+    // MARK: - Course Notes
+
+    func setCourseNote(_ note: String, for orgUnitId: Int) {
+        if note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            courseNotes.removeValue(forKey: orgUnitId)
+        } else {
+            courseNotes[orgUnitId] = note
+        }
+        saveCourseNotes()
+    }
+
+    func courseNote(for orgUnitId: Int) -> String {
+        courseNotes[orgUnitId] ?? ""
+    }
+
+    private func saveCourseNotes() {
+        let pairs = courseNotes.map { "\($0.key)=\($0.value.replacingOccurrences(of: ";;;", with: ""))" }.joined(separator: ";;;")
+        DatabaseService.shared.setString(pairs, forKey: courseNotesKey)
+    }
+
+    private func loadCourseNotes() {
+        guard let stored = DatabaseService.shared.getString(forKey: courseNotesKey), !stored.isEmpty else { return }
+        for pair in stored.components(separatedBy: ";;;") {
+            if let eqIdx = pair.firstIndex(of: "=") {
+                let key = String(pair[pair.startIndex..<eqIdx])
+                let value = String(pair[pair.index(after: eqIdx)...])
+                if let id = Int(key) {
+                    courseNotes[id] = value
+                }
+            }
+        }
+    }
+
+    // MARK: - Completed Assignments
+
+    func markAssignmentCompleted(_ folderId: Int) {
+        completedAssignmentIds.insert(folderId)
+        saveCompletedAssignments()
+    }
+
+    func unmarkAssignmentCompleted(_ folderId: Int) {
+        completedAssignmentIds.remove(folderId)
+        saveCompletedAssignments()
+    }
+
+    func isAssignmentCompleted(_ folderId: Int) -> Bool {
+        completedAssignmentIds.contains(folderId)
+    }
+
+    private func saveCompletedAssignments() {
+        let ids = completedAssignmentIds.map { String($0) }.joined(separator: ",")
+        DatabaseService.shared.setString(ids, forKey: completedAssignmentsKey)
+    }
+
+    private func loadCompletedAssignments() {
+        guard let stored = DatabaseService.shared.getString(forKey: completedAssignmentsKey), !stored.isEmpty else { return }
+        completedAssignmentIds = Set(stored.components(separatedBy: ",").compactMap { Int($0) })
+    }
+
+    // MARK: - Persistent Notification Prefs
+
+    func toggleNotificationsPersistent(for orgUnitId: Int) {
+        let current = courseNotificationPrefs[orgUnitId] ?? true
+        courseNotificationPrefs[orgUnitId] = !current
+        saveNotificationPrefs()
+    }
+
+    private func saveNotificationPrefs() {
+        let disabled = courseNotificationPrefs.filter { !$0.value }.map { String($0.key) }.joined(separator: ",")
+        DatabaseService.shared.setString(disabled, forKey: notificationPrefsKey)
+    }
+
+    private func loadNotificationPrefs() {
+        guard let stored = DatabaseService.shared.getString(forKey: notificationPrefsKey), !stored.isEmpty else { return }
+        for idStr in stored.components(separatedBy: ",") {
+            if let id = Int(idStr) {
+                courseNotificationPrefs[id] = false
+            }
+        }
+    }
+
+    // MARK: - Study Priority
+
+    struct StudyPriorityItem: Identifiable {
+        let id: String
+        let courseName: String
+        let itemName: String
+        let reason: String
+        let urgencyScore: Int
+        let icon: String
+        let color: Color
+        let dueDate: Date?
+        let orgUnitId: Int
+        let folderId: Int?
+    }
+
+    var studyPriorityList: [StudyPriorityItem] {
+        var items: [StudyPriorityItem] = []
+        let now = Date()
+        let cal = Calendar.current
+
+        for item in overdueAssignments() {
+            guard !isAssignmentCompleted(item.folder.id) else { continue }
+            items.append(StudyPriorityItem(
+                id: "overdue-\(item.folder.id)",
+                courseName: item.enrollment.orgUnit.name,
+                itemName: item.folder.name,
+                reason: "Overdue",
+                urgencyScore: 100,
+                icon: "exclamationmark.triangle.fill",
+                color: .red,
+                dueDate: item.folder.dueAsDate,
+                orgUnitId: item.enrollment.orgUnit.id,
+                folderId: item.folder.id
+            ))
+        }
+
+        for item in upcomingAssignments() {
+            guard !isAssignmentCompleted(item.folder.id) else { continue }
+            guard let due = item.folder.dueAsDate else { continue }
+            let hours = cal.dateComponents([.hour], from: now, to: due).hour ?? 999
+            let score: Int
+            let reason: String
+            let color: Color
+            if hours <= 6 {
+                score = 90; reason = "Due in \(hours)h"; color = .red
+            } else if hours <= 24 {
+                score = 75; reason = "Due today"; color = .orange
+            } else if hours <= 48 {
+                score = 60; reason = "Due tomorrow"; color = .yellow
+            } else if hours <= 168 {
+                score = 40; reason = "Due this week"; color = .blue
+            } else {
+                continue
+            }
+            items.append(StudyPriorityItem(
+                id: "upcoming-\(item.folder.id)",
+                courseName: item.enrollment.orgUnit.name,
+                itemName: item.folder.name,
+                reason: reason,
+                urgencyScore: score,
+                icon: hours <= 24 ? "flame.fill" : "clock.fill",
+                color: color,
+                dueDate: due,
+                orgUnitId: item.enrollment.orgUnit.id,
+                folderId: item.folder.id
+            ))
+        }
+
+        for course in coursesNeedingAttention {
+            items.append(StudyPriorityItem(
+                id: "grade-\(course.enrollment.orgUnit.id)",
+                courseName: course.enrollment.orgUnit.name,
+                itemName: "Grade below goal",
+                reason: "\(Int(course.current))% → \(Int(course.goal))%",
+                urgencyScore: 30,
+                icon: "chart.line.downtrend.xyaxis",
+                color: .orange,
+                dueDate: nil,
+                orgUnitId: course.enrollment.orgUnit.id,
+                folderId: nil
+            ))
+        }
+
+        return items.sorted { $0.urgencyScore > $1.urgencyScore }
+    }
+
+    var completionRate: Double {
+        let total = dropboxFolders.values.reduce(0) { $0 + $1.count }
+        guard total > 0 else { return 0 }
+        let completed = dropboxFolders.values.reduce(0) { total, folders in
+            total + folders.filter { isAssignmentCompleted($0.id) }.count
+        }
+        return Double(completed) / Double(total) * 100
     }
 
     var sortedNewsItems: [(enrollment: BSMyEnrollment, news: BSNewsItem)] {

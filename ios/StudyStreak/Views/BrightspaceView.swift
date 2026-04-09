@@ -2553,6 +2553,15 @@ struct BrightspaceView: View {
             }
 
             if !viewModel.activeCourses.isEmpty {
+                streakAndCompletionBar
+            }
+
+            let priorityItems = viewModel.studyPriorityList
+            if !priorityItems.isEmpty {
+                studyPriorityCard(priorityItems)
+            }
+
+            if !viewModel.activeCourses.isEmpty {
                 semesterAtAGlanceCard
             }
 
@@ -2611,7 +2620,174 @@ struct BrightspaceView: View {
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.4).delay(0.1)) { animateDashboard = true }
+            viewModel.recordStudyActivity()
         }
+    }
+
+    // MARK: - Streak & Completion Bar
+
+    private var streakAndCompletionBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(viewModel.studyStreak > 0 ? Color.orange.opacity(0.12) : Color(.tertiarySystemGroupedBackground))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: viewModel.studyStreak > 0 ? "flame.fill" : "flame")
+                        .font(.body)
+                        .foregroundStyle(viewModel.studyStreak > 0 ? .orange : .secondary)
+                        .symbolEffect(.bounce, value: viewModel.studyStreak)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(viewModel.studyStreak)")
+                        .font(.title3.bold().monospacedDigit())
+                        .foregroundStyle(viewModel.studyStreak > 0 ? .orange : .secondary)
+                    Text("day streak")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Divider().frame(height: 30)
+
+            HStack(spacing: 8) {
+                let rate = viewModel.completionRate
+                ZStack {
+                    Circle()
+                        .stroke(Color(.tertiarySystemGroupedBackground), lineWidth: 3)
+                        .frame(width: 40, height: 40)
+                    Circle()
+                        .trim(from: 0, to: rate / 100)
+                        .stroke(rate >= 80 ? Color.green : rate >= 50 ? Color.blue : Color.orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .frame(width: 40, height: 40)
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(rate))%")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(rate >= 80 ? .green : rate >= 50 ? .blue : .orange)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Completed")
+                        .font(.caption.weight(.semibold))
+                    Text("\(viewModel.completedAssignmentIds.count) of \(viewModel.totalAssignments)")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    // MARK: - Study Priority Card
+
+    private func studyPriorityCard(_ items: [BrightspaceViewModel.StudyPriorityItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "list.bullet.clipboard.fill")
+                    .font(.caption)
+                    .foregroundStyle(.purple)
+                Text("Study Priority")
+                    .font(.subheadline.bold())
+                Spacer()
+                Text("\(items.count) items")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+
+            ForEach(items.prefix(5)) { item in
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(item.color.opacity(0.1))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: item.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(item.color)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.itemName)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(item.courseName)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(item.reason)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(item.color)
+                        if let due = item.dueDate {
+                            let remaining = due.timeIntervalSince(Date())
+                            let hours = Int(remaining / 3600)
+                            if remaining < 0 {
+                                Text("LATE")
+                                    .font(.system(size: 8, weight: .heavy))
+                                    .foregroundStyle(.red)
+                            } else if hours < 24 {
+                                Text(hours < 1 ? "<1h" : "\(hours)h left")
+                                    .font(.system(size: 8, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("\(hours / 24)d left")
+                                    .font(.system(size: 8, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    if let folderId = item.folderId {
+                        Button {
+                            if viewModel.isAssignmentCompleted(folderId) {
+                                viewModel.unmarkAssignmentCompleted(folderId)
+                            } else {
+                                viewModel.markAssignmentCompleted(folderId)
+                            }
+                        } label: {
+                            Image(systemName: viewModel.isAssignmentCompleted(folderId) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(viewModel.isAssignmentCompleted(folderId) ? .green : Color(.tertiaryLabel))
+                        }
+                        .sensoryFeedback(.impact(weight: .light), trigger: viewModel.isAssignmentCompleted(folderId))
+                    }
+                }
+            }
+
+            if items.count > 5 {
+                Button {
+                    withAnimation(.snappy) { viewModel.selectedTab = .upcoming }
+                } label: {
+                    Text("View all \(items.count) items")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.purple)
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.purple.opacity(0.2), .indigo.opacity(0.1)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
+        )
     }
 
     // MARK: - Quick Actions Row
