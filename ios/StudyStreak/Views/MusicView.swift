@@ -3366,9 +3366,9 @@ private struct SpotifyPlaylistDetailSheet: View {
 
                     HStack(spacing: 12) {
                         Button {
-                            if !viewModel.spotifyPlaylistTracks.isEmpty {
-                                viewModel.playSpotifyTrackFromQueue(viewModel.spotifyPlaylistTracks[0], queue: viewModel.spotifyPlaylistTracks)
-                            }
+                            let tracks = viewModel.spotifyPlaylistTracks
+                            guard let firstTrack = tracks.first else { return }
+                            viewModel.playSpotifyTrackFromQueue(firstTrack, queue: tracks)
                         } label: {
                             Label("Play Previews", systemImage: "play.fill")
                                 .font(.subheadline.weight(.semibold))

@@ -268,6 +268,19 @@ class MusicService {
         }
     }
 
+    var lastSpotifyError: String?
+
+    private func checkSpotifyAPIError(_ data: Data) -> String? {
+        if let errorResponse = try? JSONDecoder().decode(SpotifyAPIErrorResponse.self, from: data) {
+            if errorResponse.error.status == 401 {
+                spotifyAccessToken = nil
+                spotifyTokenExpiry = nil
+            }
+            return "Spotify error: \(errorResponse.error.message)"
+        }
+        return nil
+    }
+
     func searchSpotify(query: String) async {
         guard !query.isEmpty else {
             spotifySearchResults = []
@@ -279,6 +292,7 @@ class MusicService {
 
         guard let token = await getSpotifyToken() else {
             spotifySearchResults = []
+            lastSpotifyError = "Unable to connect to Spotify. Check your credentials."
             return
         }
 
@@ -289,7 +303,12 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data) ?? "Spotify search failed (\(httpResponse.statusCode))"
+                spotifySearchResults = []
+                return
+            }
             let decoded = try JSONDecoder().decode(SpotifySearchResponse.self, from: data)
 
             spotifySearchResults = decoded.tracks.items.map { track in
@@ -306,13 +325,18 @@ class MusicService {
                     externalURL: track.external_urls.spotify
                 )
             }
+            lastSpotifyError = nil
         } catch {
             spotifySearchResults = []
+            lastSpotifyError = "Search failed: \(error.localizedDescription)"
         }
     }
 
     func fetchSpotifyPlaylistTracks(playlistID: String) async -> [SpotifyTrackResult] {
-        guard let token = await getSpotifyToken() else { return [] }
+        guard let token = await getSpotifyToken() else {
+            lastSpotifyError = "Unable to connect to Spotify"
+            return []
+        }
 
         guard let url = URL(string: "https://api.spotify.com/v1/playlists/\(playlistID)/tracks?limit=50&market=US") else { return [] }
 
@@ -320,7 +344,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data) ?? "Failed to load playlist tracks"
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyPlaylistTracksResponse.self, from: data)
 
             return decoded.items.compactMap { wrapper -> SpotifyTrackResult? in
@@ -339,6 +367,7 @@ class MusicService {
                 )
             }
         } catch {
+            lastSpotifyError = "Failed to load tracks: \(error.localizedDescription)"
             return []
         }
     }
@@ -352,7 +381,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyFeaturedPlaylistsResponse.self, from: data)
 
             return decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
@@ -381,7 +414,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyNewReleasesResponse.self, from: data)
 
             return decoded.albums.items.map { album in
@@ -449,7 +486,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyAlbumDetailResponse.self, from: data)
 
             let albumName = decoded.name
@@ -482,7 +523,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyCategoriesResponse.self, from: data)
 
             return decoded.categories.items.map { cat in
@@ -506,7 +551,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyCategoryPlaylistsResponse.self, from: data)
 
             return decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
@@ -527,7 +576,10 @@ class MusicService {
     }
 
     func fetchSpotifyStudyPlaylists() async -> [SpotifyPlaylistResult] {
-        guard let token = await getSpotifyToken() else { return [] }
+        guard let token = await getSpotifyToken() else {
+            lastSpotifyError = "Unable to connect to Spotify"
+            return []
+        }
 
         let queries = ["study focus instrumental", "lofi study beats", "classical study music"]
         var allPlaylists: [SpotifyPlaylistResult] = []
@@ -540,7 +592,11 @@ class MusicService {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
             do {
-                let (data, _) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                    lastSpotifyError = checkSpotifyAPIError(data)
+                    continue
+                }
                 let decoded = try JSONDecoder().decode(SpotifyPlaylistSearchResponse.self, from: data)
 
                 let playlists = decoded.playlists.items.compactMap { item -> SpotifyPlaylistResult? in
@@ -1035,7 +1091,10 @@ class MusicService {
             return token
         }
 
-        guard !spotifyClientID.isEmpty, !spotifyClientSecret.isEmpty else { return nil }
+        guard !spotifyClientID.isEmpty, !spotifyClientSecret.isEmpty else {
+            lastSpotifyError = "Spotify credentials not configured"
+            return nil
+        }
 
         let credentials = "\(spotifyClientID):\(spotifyClientSecret)"
         guard let credData = credentials.data(using: .utf8) else { return nil }
@@ -1050,12 +1109,17 @@ class MusicService {
         request.httpBody = "grant_type=client_credentials".data(using: .utf8)
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = "Spotify authentication failed (\(httpResponse.statusCode))"
+                return nil
+            }
             let decoded = try JSONDecoder().decode(SpotifyTokenResponse.self, from: data)
             spotifyAccessToken = decoded.access_token
             spotifyTokenExpiry = Date().addingTimeInterval(TimeInterval(decoded.expires_in - 60))
             return decoded.access_token
         } catch {
+            lastSpotifyError = "Spotify token error: \(error.localizedDescription)"
             return nil
         }
     }
@@ -1115,7 +1179,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyUserPlaylistsResponse.self, from: data)
 
             return decoded.items.compactMap { item -> SpotifyPlaylistResult? in
@@ -1144,7 +1212,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifySavedTracksResponse.self, from: data)
 
             return decoded.items.compactMap { wrapper -> SpotifyTrackResult? in
@@ -1176,7 +1248,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyRecentlyPlayedResponse.self, from: data)
 
             var seen = Set<String>()
@@ -1211,7 +1287,11 @@ class MusicService {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                lastSpotifyError = checkSpotifyAPIError(data)
+                return []
+            }
             let decoded = try JSONDecoder().decode(SpotifyTopTracksResponse.self, from: data)
 
             return decoded.items.map { track in
@@ -1329,6 +1409,15 @@ nonisolated struct SpotifyTokenResponse: Codable, Sendable {
     let access_token: String
     let token_type: String
     let expires_in: Int
+}
+
+nonisolated struct SpotifyAPIErrorResponse: Codable, Sendable {
+    let error: SpotifyAPIErrorDetail
+}
+
+nonisolated struct SpotifyAPIErrorDetail: Codable, Sendable {
+    let status: Int
+    let message: String
 }
 
 nonisolated struct SpotifySearchResponse: Codable, Sendable {

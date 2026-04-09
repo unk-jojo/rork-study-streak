@@ -64,6 +64,10 @@ class SpotifyPreviewPlayer {
     }
 
     private func startPlayback(url: URL) {
+        removeObservers()
+        player?.pause()
+        player = nil
+
         let asset = AVURLAsset(url: url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0"]
         ])
@@ -75,6 +79,7 @@ class SpotifyPreviewPlayer {
         newPlayer.volume = 1.0
         player = newPlayer
 
+        let capturedURL = url
         statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -89,11 +94,9 @@ class SpotifyPreviewPlayer {
                 case .failed:
                     if self.retryCount < self.maxRetries {
                         self.retryCount += 1
-                        self.removeObservers()
-                        self.player?.pause()
-                        self.player = nil
                         try? await Task.sleep(for: .milliseconds(500))
-                        self.startPlayback(url: url)
+                        guard self.currentTrackID != nil else { return }
+                        self.startPlayback(url: capturedURL)
                     } else {
                         self.isLoading = false
                         self.lastError = item.error?.localizedDescription ?? "Failed to load track"
@@ -169,6 +172,7 @@ class SpotifyPreviewPlayer {
     private func stopInternal() {
         removeObservers()
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
         clearTrackInfo()
     }

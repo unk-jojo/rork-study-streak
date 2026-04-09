@@ -221,18 +221,26 @@ class MusicViewModel {
         case .appleMusic:
             await musicService.searchAppleMusic(query: searchText)
         case .spotify:
+            musicService.lastSpotifyError = nil
             await musicService.searchSpotify(query: searchText)
+            if let error = musicService.lastSpotifyError {
+                showError(error)
+            }
         }
     }
 
     func loadSpotifyPlaylists() async {
         guard musicService.hasSpotifyCredentials || spotifyAuth.isAuthenticated else { return }
         isLoadingSpotifyPlaylists = true
+        musicService.lastSpotifyError = nil
         spotifyPlaylists = await musicService.fetchSpotifyStudyPlaylists()
         isLoadingSpotifyPlaylists = false
         if !spotifyPlaylists.isEmpty {
             isSpotifyConnected = true
             database.setBool(true, forKey: spotifyConnectedKey)
+        }
+        if let error = musicService.lastSpotifyError {
+            showError(error)
         }
     }
 
@@ -266,8 +274,12 @@ class MusicViewModel {
 
     func loadSpotifyPlaylistTracks(_ playlist: SpotifyPlaylistResult) async {
         isLoadingSpotifyPlaylistTracks = true
+        musicService.lastSpotifyError = nil
         spotifyPlaylistTracks = await musicService.fetchSpotifyPlaylistTracks(playlistID: playlist.id)
         isLoadingSpotifyPlaylistTracks = false
+        if let error = musicService.lastSpotifyError {
+            showError(error)
+        }
     }
 
     func openSpotifyAlbum(_ album: SpotifyAlbumResult) {
@@ -281,8 +293,12 @@ class MusicViewModel {
 
     func loadSpotifyAlbumTracks(_ album: SpotifyAlbumResult) async {
         isLoadingSpotifyAlbumTracks = true
+        musicService.lastSpotifyError = nil
         spotifyAlbumTracks = await musicService.fetchSpotifyAlbumTracks(albumID: album.id)
         isLoadingSpotifyAlbumTracks = false
+        if let error = musicService.lastSpotifyError {
+            showError(error)
+        }
     }
 
     func loadAppleMusicRecommendations() async {
