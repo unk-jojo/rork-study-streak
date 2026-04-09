@@ -5,105 +5,103 @@ struct GoogleClassroomView: View {
     @State private var appeared: Bool = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if viewModel.isSignedIn {
-                    if viewModel.userRole == .teacher {
-                        teacherContent
-                    } else {
-                        studentContent
-                    }
+        Group {
+            if viewModel.isSignedIn {
+                if viewModel.userRole == .teacher {
+                    teacherContent
                 } else {
-                    signInPrompt
+                    studentContent
                 }
+            } else {
+                signInPrompt
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(viewModel.isSignedIn && viewModel.userRole == .teacher ? "Teacher Dashboard" : "Classroom")
-            .toolbar {
-                if viewModel.isSignedIn {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if viewModel.isSyncing {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                Text("Syncing...")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else if let syncLabel = viewModel.lastSyncedLabel {
-                            Text("Updated \(syncLabel)")
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(viewModel.isSignedIn && viewModel.userRole == .teacher ? "Teacher Dashboard" : "Classroom")
+        .toolbar {
+            if viewModel.isSignedIn {
+                ToolbarItem(placement: .topBarLeading) {
+                    if viewModel.isSyncing {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Syncing...")
                                 .font(.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
+                    } else if let syncLabel = viewModel.lastSyncedLabel {
+                        Text("Updated \(syncLabel)")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            if let profile = viewModel.userProfile {
-                                Section {
-                                    Label(profile.name?.fullName ?? "User", systemImage: "person.fill")
-                                    if let email = profile.emailAddress {
-                                        Label(email, systemImage: "envelope.fill")
-                                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        if let profile = viewModel.userProfile {
+                            Section {
+                                Label(profile.name?.fullName ?? "User", systemImage: "person.fill")
+                                if let email = profile.emailAddress {
+                                    Label(email, systemImage: "envelope.fill")
                                 }
                             }
-                            Section {
-                                Label(viewModel.userRole == .teacher ? "Teacher Mode" : "Student Mode", systemImage: viewModel.userRole == .teacher ? "person.fill.viewfinder" : "studentdesk")
-                            }
-                            Section {
-                                Button {
-                                    Task { await viewModel.loadInitialData() }
-                                } label: {
-                                    Label("Refresh Now", systemImage: "arrow.clockwise")
-                                }
-                            }
-                            Button(role: .destructive) {
-                                viewModel.signOut()
+                        }
+                        Section {
+                            Label(viewModel.userRole == .teacher ? "Teacher Mode" : "Student Mode", systemImage: viewModel.userRole == .teacher ? "person.fill.viewfinder" : "studentdesk")
+                        }
+                        Section {
+                            Button {
+                                Task { await viewModel.loadInitialData() }
                             } label: {
-                                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                                Label("Refresh Now", systemImage: "arrow.clockwise")
                             }
+                        }
+                        Button(role: .destructive) {
+                            viewModel.signOut()
                         } label: {
-                            if let profile = viewModel.userProfile {
-                                Text(String(profile.name?.givenName?.prefix(1) ?? "U").uppercased())
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.white)
-                                    .frame(width: 30, height: 30)
-                                    .background(viewModel.userRole == .teacher ? Color.indigo : Color.blue)
-                                    .clipShape(Circle())
-                            } else {
-                                Image(systemName: "ellipsis.circle")
-                            }
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    } label: {
+                        if let profile = viewModel.userProfile {
+                            Text(String(profile.name?.givenName?.prefix(1) ?? "U").uppercased())
+                                .font(.caption.bold())
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(viewModel.userRole == .teacher ? Color.indigo : Color.blue)
+                                .clipShape(Circle())
+                        } else {
+                            Image(systemName: "ellipsis.circle")
                         }
                     }
                 }
             }
-            .alert("Error", isPresented: .init(
-                get: { viewModel.errorMessage != nil },
-                set: { if !$0 { viewModel.errorMessage = nil } }
-            )) {
-                Button("OK") { viewModel.errorMessage = nil }
-                if !viewModel.isSignedIn {
-                    Button("Sign In Again") {
-                        viewModel.errorMessage = nil
-                        viewModel.signIn(as: viewModel.userRole)
-                    }
+        }
+        .alert("Error", isPresented: .init(
+            get: { viewModel.errorMessage != nil },
+            set: { if !$0 { viewModel.errorMessage = nil } }
+        )) {
+            Button("OK") { viewModel.errorMessage = nil }
+            if !viewModel.isSignedIn {
+                Button("Sign In Again") {
+                    viewModel.errorMessage = nil
+                    viewModel.signIn(as: viewModel.userRole)
                 }
-            } message: {
-                Text(viewModel.errorMessage ?? "")
             }
-            .navigationDestination(for: GCCourse.self) { course in
-                CourseDetailView(
-                    course: course,
-                    courseWork: viewModel.courseWork[course.id] ?? [],
-                    submissions: viewModel.submissions,
-                    announcements: viewModel.announcements[course.id] ?? [],
-                    isTeacher: viewModel.userRole == .teacher,
-                    studentCount: viewModel.students[course.id]?.count,
-                    teacherName: viewModel.teacherName(for: course.id),
-                    topics: viewModel.topics[course.id] ?? [],
-                    materials: viewModel.courseMaterials[course.id] ?? [],
-                    viewModel: viewModel
-                )
-            }
+        } message: {
+            Text(viewModel.errorMessage ?? "")
+        }
+        .navigationDestination(for: GCCourse.self) { course in
+            CourseDetailView(
+                course: course,
+                courseWork: viewModel.courseWork[course.id] ?? [],
+                submissions: viewModel.submissions,
+                announcements: viewModel.announcements[course.id] ?? [],
+                isTeacher: viewModel.userRole == .teacher,
+                studentCount: viewModel.students[course.id]?.count,
+                teacherName: viewModel.teacherName(for: course.id),
+                topics: viewModel.topics[course.id] ?? [],
+                materials: viewModel.courseMaterials[course.id] ?? [],
+                viewModel: viewModel
+            )
         }
         .onAppear {
             withAnimation(.spring(duration: 0.6, bounce: 0.2)) {

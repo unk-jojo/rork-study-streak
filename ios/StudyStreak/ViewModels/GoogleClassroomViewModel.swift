@@ -61,7 +61,7 @@ class GoogleClassroomViewModel {
 
     private func tryRestorePreviousSignIn() {
         guard !isSignedIn else { return }
-        Task {
+        Task { @MainActor in
             do {
                 try await service.restorePreviousSignIn()
                 isSignedIn = service.isSignedIn
@@ -69,7 +69,9 @@ class GoogleClassroomViewModel {
                 if isSignedIn {
                     await loadInitialData()
                 }
-            } catch {}
+            } catch {
+                isSignedIn = false
+            }
         }
     }
 
