@@ -26,22 +26,7 @@ struct AuthenticationView: View {
 
                     brandHero
 
-                    Spacer().frame(height: 32)
-
-                    modeToggle
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 28)
-
-                    socialSignInSection
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 20)
-
-                    dividerRow
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 20)
+                    Spacer().frame(height: 36)
 
                     emailFormCard
                         .padding(.horizontal, 24)
@@ -51,10 +36,22 @@ struct AuthenticationView: View {
                     inlineError
                         .padding(.horizontal, 24)
 
-                    studentBadge
+                    Spacer().frame(height: 20)
+
+                    dividerRow
                         .padding(.horizontal, 24)
 
-                    Spacer().frame(height: 4)
+                    Spacer().frame(height: 20)
+
+                    socialSignInSection
+                        .padding(.horizontal, 24)
+
+                    Spacer().frame(height: 20)
+
+                    accountSwitchRow
+                        .padding(.horizontal, 24)
+
+                    Spacer().frame(height: 16)
 
                     termsFooter
 
@@ -154,48 +151,30 @@ struct AuthenticationView: View {
                     .font(.system(size: 36, weight: .bold, design: .default))
                     .foregroundStyle(.primary)
 
-                Text("Your study companion")
+                Text(viewModel.isSignUp ? "Create your account" : "Welcome back")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
         }
     }
 
-    private var modeToggle: some View {
-        HStack(spacing: 0) {
-            modeButton(title: "Sign In", index: 0)
-            modeButton(title: "Create Account", index: 1)
+    private var accountSwitchRow: some View {
+        HStack(spacing: 4) {
+            Text(viewModel.isSignUp ? "Already have an account?" : "Don't have an account?")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button {
+                withAnimation(.snappy(duration: 0.3)) {
+                    selectedMode = viewModel.isSignUp ? 0 : 1
+                }
+            } label: {
+                Text(viewModel.isSignUp ? "Sign In" : "Create Account")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
         }
-        .padding(3)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 14))
         .sensoryFeedback(.selection, trigger: selectedMode)
-    }
-
-    private func modeButton(title: String, index: Int) -> some View {
-        Button {
-            withAnimation(.snappy(duration: 0.3)) {
-                selectedMode = index
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(selectedMode == index ? .white : .secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(
-                    selectedMode == index ?
-                    AnyShapeStyle(
-                        LinearGradient(
-                            colors: [.orange, .orange.opacity(0.88)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    ) :
-                    AnyShapeStyle(Color.clear)
-                )
-                .clipShape(.rect(cornerRadius: 11))
-        }
     }
 
     private var socialSignInSection: some View {
@@ -585,18 +564,7 @@ struct AuthenticationView: View {
         }
     }
 
-    private var studentBadge: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "graduationcap.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(.orange)
-            Text("Works with school, college & personal emails")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 38)
-    }
+
 
     private var termsFooter: some View {
         Text("By continuing, you agree to our Terms of Service and Privacy Policy")
