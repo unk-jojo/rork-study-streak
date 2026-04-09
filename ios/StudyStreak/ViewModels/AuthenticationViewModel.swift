@@ -242,6 +242,11 @@ class AuthenticationViewModel {
 
 
 
+    func signInAsGuest() {
+        authService.signInAsGuest()
+        clearFields()
+    }
+
     func signOut() {
         GIDSignIn.sharedInstance.signOut()
         authService.signOut()

@@ -46,6 +46,11 @@ struct AuthenticationView: View {
                     socialSignInSection
                         .padding(.horizontal, 24)
 
+                    Spacer().frame(height: 16)
+
+                    guestSignInButton
+                        .padding(.horizontal, 24)
+
                     Spacer().frame(height: 20)
 
                     accountSwitchRow
@@ -157,6 +162,23 @@ struct AuthenticationView: View {
                     .contentTransition(.numericText())
             }
         }
+    }
+
+    private var guestSignInButton: some View {
+        Button {
+            viewModel.signInAsGuest()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.fill.questionmark")
+                    .font(.system(size: 14, weight: .medium))
+                Text("Continue as Guest")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+        }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: false)
     }
 
     private var accountSwitchRow: some View {

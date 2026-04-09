@@ -210,6 +210,20 @@ class AuthenticationService {
         }
     }
 
+    func signInAsGuest() {
+        let user = AppUser(
+            id: "guest_\(UUID().uuidString)",
+            displayName: "Guest",
+            email: nil,
+            photoURL: nil,
+            authProvider: .guest,
+            createdAt: Date(),
+            lastLoginAt: Date()
+        )
+        resetLoginAttempts()
+        saveUser(user)
+    }
+
     func signInWithGoogle(user gidUser: GIDGoogleUser) -> Result<Void, AuthError> {
         let userId = gidUser.userID ?? UUID().uuidString
         let fullName = gidUser.profile?.name ?? "Student"
