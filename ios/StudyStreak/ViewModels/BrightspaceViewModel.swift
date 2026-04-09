@@ -29,6 +29,8 @@ class BrightspaceViewModel {
     var showSetupSheet: Bool = false
     var showWebLogin: Bool = false
     var showAdvancedSetup: Bool = false
+    var recentSchools: [(name: String, url: String)] = []
+    var isValidatingSession: Bool = false
     var selectedTab: BrightspaceTab = .dashboard
     var courseSearchText: String = ""
     var selectedCourseDetail: BSMyEnrollment?
@@ -61,11 +63,14 @@ class BrightspaceViewModel {
     private var contextProvider: BSPresentationContextProvider?
     private var sessionExpiredHandled = false
 
+    private let recentSchoolsKey = "bs_recent_schools"
+
     init() {
         isSignedIn = service.isSignedIn
         userProfile = service.savedUserProfile
         institutionURL = service.savedInstitutionURL ?? ""
         clientId = service.savedClientId ?? ""
+        loadRecentSchools()
         if isSignedIn {
             service.restoreSavedCookies()
         }
@@ -122,6 +127,25 @@ class BrightspaceViewModel {
         showWebLogin = true
     }
 
+    func saveRecentSchool(name: String, url: String) {
+        recentSchools.removeAll { $0.url == url }
+        recentSchools.insert((name: name, url: url), at: 0)
+        if recentSchools.count > 5 {
+            recentSchools = Array(recentSchools.prefix(5))
+        }
+        let encoded = recentSchools.map { "\($0.name)|\($0.url)" }
+        DatabaseService.shared.setString(encoded.joined(separator: ";;;"), forKey: recentSchoolsKey)
+    }
+
+    private func loadRecentSchools() {
+        guard let stored = DatabaseService.shared.getString(forKey: recentSchoolsKey), !stored.isEmpty else { return }
+        recentSchools = stored.components(separatedBy: ";;;").compactMap { entry in
+            let parts = entry.components(separatedBy: "|")
+            guard parts.count == 2 else { return nil }
+            return (name: parts[0], url: parts[1])
+        }
+    }
+
     func handleWebLoginSuccess(cookies: [HTTPCookie]) {
         service.saveCookieLogin(cookies: cookies)
         isSignedIn = true
@@ -129,14 +153,19 @@ class BrightspaceViewModel {
         signInError = nil
         sessionExpired = false
         errorMessage = nil
+        sessionExpiredHandled = false
         Task {
-            let valid = await service.validateConnection()
-            if valid {
-                await loadInitialData()
-            } else {
-                try? await Task.sleep(for: .seconds(1))
-                await loadInitialData()
+            var retries = 0
+            var valid = false
+            while retries < 3 && !valid {
+                valid = await service.validateConnection()
+                if !valid {
+                    retries += 1
+                    try? await Task.sleep(for: .seconds(Double(retries) * 0.8))
+                    service.restoreSavedCookies()
+                }
             }
+            await loadInitialData()
         }
     }
 
@@ -247,6 +276,23 @@ class BrightspaceViewModel {
         startWebLogin()
     }
 
+    func tryAutoReconnect() async {
+        guard isSignedIn || sessionExpired else { return }
+        isValidatingSession = true
+        defer { isValidatingSession = false }
+
+        service.restoreSavedCookies()
+        let valid = await service.validateConnection()
+        if valid {
+            isSignedIn = true
+            sessionExpired = false
+            sessionExpiredHandled = false
+            signInError = nil
+            errorMessage = nil
+            await loadInitialData()
+        }
+    }
+
     // MARK: - Data Loading
 
     func loadInitialData() async {
@@ -333,12 +379,15 @@ class BrightspaceViewModel {
 
         service.restoreSavedCookies()
 
-        let valid = await service.validateConnection()
+        var valid = await service.validateConnection()
         if !valid {
-            try? await Task.sleep(for: .seconds(1.5))
-            service.restoreSavedCookies()
-            let retryValid = await service.validateConnection()
-            if !retryValid {
+            for attempt in 1...3 {
+                try? await Task.sleep(for: .seconds(Double(attempt) * 1.0))
+                service.restoreSavedCookies()
+                valid = await service.validateConnection()
+                if valid { break }
+            }
+            if !valid {
                 handleSessionExpiry()
                 return
             }

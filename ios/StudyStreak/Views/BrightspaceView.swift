@@ -169,6 +169,10 @@ struct BrightspaceView: View {
             BSWebLoginView(
                 institutionURL: viewModel.institutionURL,
                 onLoginSuccess: { cookies in
+                    let schoolName = commonInstitutions.first(where: {
+                        $0.url.lowercased() == viewModel.institutionURL.lowercased()
+                    })?.name ?? viewModel.institutionURL
+                    viewModel.saveRecentSchool(name: schoolName, url: viewModel.institutionURL)
                     viewModel.handleWebLoginSuccess(cookies: cookies)
                 },
                 onDismiss: {
@@ -189,16 +193,25 @@ struct BrightspaceView: View {
     private var sessionExpiredView: some View {
         ScrollView {
             VStack(spacing: 24) {
-                Spacer().frame(height: 40)
+                Spacer().frame(height: 32)
 
                 ZStack {
                     Circle()
-                        .fill(Color.orange.opacity(0.12))
-                        .frame(width: 100, height: 100)
+                        .fill(
+                            RadialGradient(
+                                colors: [.orange.opacity(0.15), .orange.opacity(0.03)],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: 60
+                            )
+                        )
+                        .frame(width: 110, height: 110)
 
                     Image(systemName: "exclamationmark.arrow.circlepath")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 42))
+                        .foregroundStyle(
+                            LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
                         .symbolEffect(.bounce, options: .nonRepeating)
                 }
 
@@ -218,20 +231,25 @@ struct BrightspaceView: View {
                         ZStack {
                             Circle()
                                 .fill(LinearGradient(colors: [.orange, .red.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                             Text(String(profile.displayName.prefix(2)).uppercased())
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(profile.displayName)
-                                .font(.subheadline.weight(.medium))
+                                .font(.subheadline.weight(.semibold))
                             Text(viewModel.institutionURL)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
+                        if viewModel.isValidatingSession {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.orange)
+                        }
                     }
                     .padding(14)
                     .background(Color(.secondarySystemGroupedBackground))
@@ -239,21 +257,41 @@ struct BrightspaceView: View {
                     .padding(.horizontal)
                 }
 
-                Button {
-                    viewModel.reconnect()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.right.circle.fill")
-                        Text("Sign In Again")
-                            .font(.subheadline.weight(.semibold))
+                VStack(spacing: 12) {
+                    Button {
+                        viewModel.reconnect()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.right.circle.fill")
+                            Text("Sign In Again")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(
+                            LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                        )
+                        .clipShape(.rect(cornerRadius: 14))
                     }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(
-                        LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
-                    )
-                    .clipShape(.rect(cornerRadius: 14))
+                    .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.showWebLogin)
+
+                    Button {
+                        Task { await viewModel.tryAutoReconnect() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption)
+                            Text("Try Reconnecting")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(Color.orange.opacity(0.08))
+                        .clipShape(.rect(cornerRadius: 12))
+                    }
+                    .disabled(viewModel.isValidatingSession)
                 }
                 .padding(.horizontal)
 
@@ -268,14 +306,14 @@ struct BrightspaceView: View {
                 if !viewModel.activeCourses.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
-                            Image(systemName: "info.circle")
+                            Image(systemName: "externaldrive.fill.badge.checkmark")
                                 .font(.caption)
                                 .foregroundStyle(.blue)
-                            Text("Your cached data is still available")
+                            Text("Cached data still available")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
-                        Text("\(viewModel.activeCourses.count) courses · \(viewModel.totalUpcomingCount) upcoming")
+                        Text("\(viewModel.activeCourses.count) courses \u{00B7} \(viewModel.totalUpcomingCount) upcoming")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -290,12 +328,15 @@ struct BrightspaceView: View {
             }
         }
         .background(Color(.systemGroupedBackground))
+        .task {
+            await viewModel.tryAutoReconnect()
+        }
     }
 
     private var signInView: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Spacer().frame(height: 24)
+                Spacer().frame(height: 20)
 
                 ZStack {
                     RoundedRectangle(cornerRadius: 28)
@@ -324,6 +365,59 @@ struct BrightspaceView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                }
+
+                if !viewModel.recentSchools.isEmpty && !showSuggestions {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                            Text("Recent")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 4)
+
+                        ForEach(viewModel.recentSchools, id: \.url) { school in
+                            Button {
+                                viewModel.institutionURL = school.url
+                                urlValidationState = .valid
+                                viewModel.startWebLogin()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(Color.orange.opacity(0.1))
+                                            .frame(width: 34, height: 34)
+                                        Text(String(school.name.prefix(1)))
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.orange)
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(school.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Text(school.url)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.right.circle.fill")
+                                        .font(.body)
+                                        .foregroundStyle(.orange.opacity(0.6))
+                                }
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10)
+                                .background(Color(.secondarySystemGroupedBackground))
+                                .clipShape(.rect(cornerRadius: 10))
+                            }
+                            .sensoryFeedback(.impact(weight: .light), trigger: school.url)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 VStack(spacing: 14) {
@@ -441,6 +535,7 @@ struct BrightspaceView: View {
                                     viewModel.institutionURL = institution.url
                                     urlValidationState = .valid
                                     showSuggestions = false
+                                    viewModel.saveRecentSchool(name: institution.name, url: institution.url)
                                 } label: {
                                     HStack(spacing: 12) {
                                         ZStack {

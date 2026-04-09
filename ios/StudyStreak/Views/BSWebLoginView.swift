@@ -308,29 +308,40 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         let loginCheckScript = WKUserScript(
             source: """
             (function() {
+                var reported = false;
                 function checkD2LLogin() {
+                    if (reported) return;
                     var url = window.location.href.toLowerCase();
                     var hasD2LNav = document.querySelector('.d2l-navigation, .d2l-minibar, [class*="d2l-navigation"], d2l-navigation, d2l-mini-bar, .d2l-body-standard, .d2l-page-main, #d2l_minibar, .d2l-branding-navigation-header-bar');
                     var hasD2LBody = document.querySelector('.d2l-body, .d2l-typography, d2l-my-courses, d2l-organization-homepage');
                     var hasD2LWidget = document.querySelector('.d2l-widget, .d2l-course-selector, .homepage-widget, .d2l-homepage');
+                    var hasD2LHeader = document.querySelector('d2l-navigation-main-header, d2l-navigation-band, .d2l-navigation-s-header');
+                    var hasD2LContent = document.querySelector('.d2l-page-main, d2l-my-courses, .d2l-datalist, .d2l-collapsepane');
                     var isD2LPage = url.indexOf('/d2l/') !== -1;
                     var loginIndicators = ['/d2l/login', '/d2l/lp/auth/login', 'login.d2l'];
                     var isLogin = loginIndicators.some(function(p) { return url.indexOf(p) !== -1; });
-                    if ((hasD2LNav || hasD2LBody || hasD2LWidget) && isD2LPage && !isLogin) {
+                    var hasAnyD2L = hasD2LNav || hasD2LBody || hasD2LWidget || hasD2LHeader || hasD2LContent;
+                    if (hasAnyD2L && isD2LPage && !isLogin) {
+                        reported = true;
                         window.webkit.messageHandlers.loginDetected.postMessage('authenticated');
                     }
                 }
-                if (document.readyState === 'complete' || document.readyState === 'interactive') {
-                    setTimeout(checkD2LLogin, 500);
+                function startChecking() {
+                    checkD2LLogin();
+                    setTimeout(checkD2LLogin, 300);
+                    setTimeout(checkD2LLogin, 800);
                     setTimeout(checkD2LLogin, 1500);
                     setTimeout(checkD2LLogin, 3000);
-                } else {
-                    document.addEventListener('DOMContentLoaded', function() {
-                        setTimeout(checkD2LLogin, 500);
-                        setTimeout(checkD2LLogin, 1500);
-                        setTimeout(checkD2LLogin, 3000);
-                    });
+                    setTimeout(checkD2LLogin, 5000);
                 }
+                if (document.readyState === 'complete' || document.readyState === 'interactive') {
+                    startChecking();
+                } else {
+                    document.addEventListener('DOMContentLoaded', startChecking);
+                }
+                var observer = new MutationObserver(function() { checkD2LLogin(); });
+                observer.observe(document.documentElement, { childList: true, subtree: true });
+                setTimeout(function() { observer.disconnect(); }, 15000);
             })();
             """,
             injectionTime: .atDocumentEnd,
@@ -494,8 +505,12 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 }
 
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(800))
-                    self.parent.onLoginSuccess(cookies)
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let allCookies = HTTPCookieStorage.shared.cookies ?? []
+                    var merged: [String: HTTPCookie] = [:]
+                    for c in allCookies { merged[c.name + c.domain] = c }
+                    for c in cookies { merged[c.name + c.domain] = c }
+                    self.parent.onLoginSuccess(Array(merged.values))
                 }
             }
         }
@@ -543,7 +558,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             if let httpResponse = navigationResponse.response as? HTTPURLResponse {
                 let url = httpResponse.url?.absoluteString.lowercased() ?? ""
                 if httpResponse.statusCode >= 200 && httpResponse.statusCode < 400 {
-                    if url.contains("/d2l/api/") || url.contains("/d2l/lp/") {
+                    let d2lApiPaths = ["/d2l/api/", "/d2l/lp/", "/d2l/le/", "/d2l/common/"]
+                    if d2lApiPaths.contains(where: { url.contains($0) }) {
                         Task { @MainActor in
                             if !hasDetectedLogin {
                                 hasDetectedLogin = true

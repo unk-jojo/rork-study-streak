@@ -121,11 +121,16 @@ class BrightspaceService: NSObject {
     // MARK: - Cookie-Based Auth
 
     func saveCookieLogin(cookies: [HTTPCookie]) {
-        for cookie in cookies {
+        let existingCookies = HTTPCookieStorage.shared.cookies ?? []
+        var merged: [String: HTTPCookie] = [:]
+        for cookie in existingCookies { merged[cookie.name + cookie.domain] = cookie }
+        for cookie in cookies { merged[cookie.name + cookie.domain] = cookie }
+
+        for cookie in merged.values {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
 
-        let cookieProperties = cookies.compactMap { $0.properties }
+        let cookieProperties = Array(merged.values).compactMap { $0.properties }
         if let data = try? NSKeyedArchiver.archivedData(withRootObject: cookieProperties, requiringSecureCoding: false) {
             database.saveCollection(data, forKey: cookieDataKey)
         }
@@ -326,21 +331,23 @@ class BrightspaceService: NSObject {
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         request.httpShouldHandleCookies = true
 
+        var allCookies: [String: HTTPCookie] = [:]
         if let baseURL = institutionBaseURL, let baseRequestURL = URL(string: baseURL) {
-            let baseCookies = HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []
-            let targetCookies = HTTPCookieStorage.shared.cookies(for: requestURL) ?? []
-            var allCookies: [String: HTTPCookie] = [:]
-            for cookie in baseCookies { allCookies[cookie.name] = cookie }
-            for cookie in targetCookies { allCookies[cookie.name] = cookie }
-            let headers = HTTPCookie.requestHeaderFields(with: Array(allCookies.values))
-            for (key, value) in headers {
-                request.setValue(value, forHTTPHeaderField: key)
+            for cookie in (HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []) {
+                allCookies[cookie.name + cookie.domain] = cookie
             }
-        } else if let cookies = HTTPCookieStorage.shared.cookies(for: requestURL) {
-            let headers = HTTPCookie.requestHeaderFields(with: cookies)
-            for (key, value) in headers {
-                request.setValue(value, forHTTPHeaderField: key)
+            if let d2lURL = URL(string: "\(baseURL)/d2l") {
+                for cookie in (HTTPCookieStorage.shared.cookies(for: d2lURL) ?? []) {
+                    allCookies[cookie.name + cookie.domain] = cookie
+                }
             }
+        }
+        for cookie in (HTTPCookieStorage.shared.cookies(for: requestURL) ?? []) {
+            allCookies[cookie.name + cookie.domain] = cookie
+        }
+        let headers = HTTPCookie.requestHeaderFields(with: Array(allCookies.values))
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
         }
 
         do {
@@ -607,13 +614,22 @@ class BrightspaceService: NSObject {
 
     func validateConnection() async -> Bool {
         guard let baseURL = institutionBaseURL else { return false }
+
+        restoreSavedCookies()
+
         let urlString = "\(baseURL)/d2l/api/lp/\(detectedAPIVersion)/users/whoami"
         do {
-            let (_, httpResponse) = try await authenticatedRequest(url: urlString)
-            return httpResponse.statusCode == 200
-        } catch let error as BrightspaceError {
-            if error.isSessionError {
-                return false
+            let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+            if httpResponse.statusCode == 200 {
+                if let profile = try? JSONDecoder().decode(BSWhoAmIResponse.self, from: data) {
+                    try? keychain.saveCodable(profile, for: userProfileKey)
+                }
+                return true
+            }
+            if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
+                detectedAPIVersion = "1.28"
+                database.setString(detectedAPIVersion, forKey: apiVersionKey)
+                return await validateConnection()
             }
             return false
         } catch {
