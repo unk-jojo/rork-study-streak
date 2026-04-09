@@ -12,6 +12,7 @@ struct BSWebLoginView: View {
     @State private var retryToken: UUID = UUID()
     @State private var showHelp: Bool = false
     @State private var loginDetected: Bool = false
+    @State private var successScale: CGFloat = 0.5
 
     var body: some View {
         NavigationStack {
@@ -28,74 +29,91 @@ struct BSWebLoginView: View {
                 )
 
                 if isLoading && errorMessage == nil && !loginDetected {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        HStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Connecting...")
+                                    .font(.caption.weight(.semibold))
+                                Text(cleanDisplayURL)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text("\(Int(loadProgress * 100))%")
+                                .font(.caption2.bold().monospacedDigit())
+                                .foregroundStyle(.orange)
+                        }
+                        .padding(14)
+                        .background(.ultraThinMaterial)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                if loginDetected {
                     VStack(spacing: 20) {
+                        Spacer()
+
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    RadialGradient(
+                                        colors: [.green.opacity(0.15), .green.opacity(0.03), .clear],
+                                        center: .center,
+                                        startRadius: 10,
+                                        endRadius: 60
+                                    )
+                                )
+                                .frame(width: 120, height: 120)
+
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 48))
+                                .foregroundStyle(.green)
+                                .symbolEffect(.bounce, options: .nonRepeating)
+                        }
+                        .scaleEffect(successScale)
+
+                        VStack(spacing: 6) {
+                            Text("You're in!")
+                                .font(.title3.bold())
+
+                            Text("Syncing your courses...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.green)
+
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.ultraThickMaterial)
+                    .transition(.opacity)
+                    .onAppear {
+                        withAnimation(.spring(duration: 0.5, bounce: 0.4)) {
+                            successScale = 1.0
+                        }
+                    }
+                }
+
+                if let error = errorMessage {
+                    VStack(spacing: 24) {
+                        Spacer()
+
                         ZStack {
                             Circle()
                                 .fill(Color.orange.opacity(0.1))
                                 .frame(width: 80, height: 80)
 
-                            ProgressView()
-                                .controlSize(.large)
-                                .tint(.orange)
-                        }
-
-                        VStack(spacing: 6) {
-                            Text("Connecting to Brightspace")
-                                .font(.subheadline.weight(.semibold))
-
-                            Text(cleanDisplayURL)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        ProgressView(value: loadProgress)
-                            .progressViewStyle(.linear)
-                            .tint(.orange)
-                            .frame(width: 200)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.ultraThinMaterial)
-                }
-
-                if loginDetected {
-                    VStack(spacing: 16) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.green.opacity(0.12))
-                                .frame(width: 80, height: 80)
-
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 40))
-                                .foregroundStyle(.green)
-                                .symbolEffect(.bounce, options: .nonRepeating)
-                        }
-
-                        Text("Login Successful!")
-                            .font(.headline)
-
-                        Text("Syncing your courses...")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.green)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.ultraThinMaterial)
-                    .transition(.opacity)
-                }
-
-                if let error = errorMessage {
-                    VStack(spacing: 24) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.orange.opacity(0.12))
-                                .frame(width: 80, height: 80)
-
                             Image(systemName: "wifi.exclamationmark")
-                                .font(.system(size: 36))
+                                .font(.system(size: 34))
                                 .foregroundStyle(.orange)
                         }
 
@@ -123,8 +141,10 @@ struct BSWebLoginView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 44)
-                                .background(Color.orange.gradient)
+                                .frame(height: 48)
+                                .background(
+                                    LinearGradient(colors: [.orange, .red.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                                )
                                 .clipShape(.rect(cornerRadius: 12))
                             }
                             .padding(.horizontal, 40)
@@ -141,14 +161,15 @@ struct BSWebLoginView: View {
                             }
                         }
 
-                        VStack(spacing: 4) {
-                            Text("Trying to connect to:")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                        HStack(spacing: 4) {
+                            Image(systemName: "link")
+                                .font(.system(size: 9))
                             Text(cleanDisplayURL)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .font(.caption)
                         }
+                        .foregroundStyle(.tertiary)
+
+                        Spacer()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground))
@@ -159,6 +180,7 @@ struct BSWebLoginView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onDismiss() }
+                        .disabled(loginDetected)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if !loginDetected && errorMessage == nil {
