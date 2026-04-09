@@ -9,8 +9,9 @@ struct AuthenticationView: View {
     @State private var showForgotPasswordConfirmation: Bool = false
     @State private var activeField: AuthField? = nil
     @State private var appeared: Bool = false
-    @State private var shakePassword: Bool = false
     @State private var pulseIcon: Bool = false
+    @State private var shakePassword: Bool = false
+    @State private var selectedMode: Int = 0
     @FocusState private var focusedField: AuthField?
 
     private enum AuthField: Hashable {
@@ -23,33 +24,40 @@ struct AuthenticationView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer().frame(height: 48)
+                    Spacer().frame(height: 52)
 
                     brandHero
                         .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 20)
+                        .offset(y: appeared ? 0 : 16)
 
-                    Spacer().frame(height: 36)
+                    Spacer().frame(height: 32)
+
+                    modeToggle
+                        .padding(.horizontal, 24)
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 12)
+
+                    Spacer().frame(height: 28)
 
                     socialSignInSection
                         .padding(.horizontal, 24)
                         .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 24)
+                        .offset(y: appeared ? 0 : 18)
 
-                    Spacer().frame(height: 24)
+                    Spacer().frame(height: 20)
 
                     dividerRow
                         .padding(.horizontal, 24)
                         .opacity(appeared ? 1 : 0)
 
-                    Spacer().frame(height: 24)
+                    Spacer().frame(height: 20)
 
                     emailFormCard
                         .padding(.horizontal, 24)
                         .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 28)
+                        .offset(y: appeared ? 0 : 22)
 
-                    Spacer().frame(height: 20)
+                    Spacer().frame(height: 14)
 
                     inlineError
                         .padding(.horizontal, 24)
@@ -58,7 +66,7 @@ struct AuthenticationView: View {
                         .padding(.horizontal, 24)
                         .opacity(appeared ? 1 : 0)
 
-                    Spacer().frame(height: 8)
+                    Spacer().frame(height: 4)
 
                     termsFooter
                         .opacity(appeared ? 1 : 0)
@@ -86,10 +94,11 @@ struct AuthenticationView: View {
             Text("If an account exists with that email, you'll receive reset instructions shortly.")
         }
         .onAppear {
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.1)) {
+            selectedMode = viewModel.isSignUp ? 1 : 0
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.05)) {
                 appeared = true
             }
-            withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 2.5).repeatForever(autoreverses: true)) {
                 pulseIcon = true
             }
             viewModel.restoreGoogleSignIn()
@@ -100,6 +109,16 @@ struct AuthenticationView: View {
         .onChange(of: focusedField) { _, newValue in
             withAnimation(.snappy(duration: 0.25)) {
                 activeField = newValue
+            }
+        }
+        .onChange(of: selectedMode) { _, newValue in
+            let wantSignUp = newValue == 1
+            if viewModel.isSignUp != wantSignUp {
+                focusedField = nil
+                withAnimation(.snappy(duration: 0.35)) {
+                    viewModel.toggleMode()
+                    activeField = nil
+                }
             }
         }
     }
@@ -113,31 +132,31 @@ struct AuthenticationView: View {
                 [0.0, 0.5], [0.5, 0.5], [1.0, 0.5],
                 [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
             ], colors: [
-                .orange.opacity(0.06), .clear, .clear,
-                .clear, .orange.opacity(0.04), .clear,
-                .clear, .clear, .red.opacity(0.03)
+                .orange.opacity(0.08), .clear, .red.opacity(0.04),
+                .clear, .orange.opacity(0.05), .clear,
+                .red.opacity(0.03), .clear, .orange.opacity(0.06)
             ])
         }
         .ignoresSafeArea()
     }
 
     private var brandHero: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             ZStack {
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [.orange.opacity(0.15), .orange.opacity(0.02)],
+                            colors: [.orange.opacity(0.18), .orange.opacity(0.03)],
                             center: .center,
-                            startRadius: 10,
-                            endRadius: 50
+                            startRadius: 8,
+                            endRadius: 54
                         )
                     )
-                    .frame(width: 96, height: 96)
-                    .scaleEffect(pulseIcon ? 1.08 : 1.0)
+                    .frame(width: 100, height: 100)
+                    .scaleEffect(pulseIcon ? 1.1 : 1.0)
 
                 Image(systemName: "flame.fill")
-                    .font(.system(size: 44, weight: .medium))
+                    .font(.system(size: 46, weight: .medium))
                     .foregroundStyle(
                         LinearGradient(
                             colors: [.orange, .red.opacity(0.85)],
@@ -145,25 +164,61 @@ struct AuthenticationView: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .shadow(color: .orange.opacity(0.3), radius: 12, y: 4)
+                    .shadow(color: .orange.opacity(0.35), radius: 14, y: 4)
+                    .symbolEffect(.bounce, options: .nonRepeating, value: appeared)
             }
 
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Text("StudyStreak")
-                    .font(.system(size: 34, weight: .bold, design: .default))
+                    .font(.system(size: 36, weight: .bold, design: .default))
                     .foregroundStyle(.primary)
 
-                Text(viewModel.isSignUp ? "Create your student account" : "Welcome back")
-                    .font(.system(size: 16, weight: .medium))
+                Text("Your study companion")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: viewModel.isSignUp)
             }
         }
     }
 
+    private var modeToggle: some View {
+        HStack(spacing: 0) {
+            modeButton(title: "Sign In", index: 0)
+            modeButton(title: "Create Account", index: 1)
+        }
+        .padding(3)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 14))
+        .sensoryFeedback(.selection, trigger: selectedMode)
+    }
+
+    private func modeButton(title: String, index: Int) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.3)) {
+                selectedMode = index
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(selectedMode == index ? .white : .secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(
+                    selectedMode == index ?
+                    AnyShapeStyle(
+                        LinearGradient(
+                            colors: [.orange, .orange.opacity(0.88)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    ) :
+                    AnyShapeStyle(Color.clear)
+                )
+                .clipShape(.rect(cornerRadius: 11))
+        }
+    }
+
     private var socialSignInSection: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             SignInWithAppleButton(
                 viewModel.isSignUp ? .signUp : .signIn,
                 onRequest: { request in
@@ -174,9 +229,9 @@ struct AuthenticationView: View {
                 }
             )
             .signInWithAppleButtonStyle(.black)
-            .frame(height: 52)
+            .frame(height: 50)
             .clipShape(.rect(cornerRadius: 14))
-            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+            .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
 
             Button {
                 viewModel.signInWithGoogle()
@@ -191,18 +246,17 @@ struct AuthenticationView: View {
                             .frame(width: 18, height: 18)
                     }
                     Text(viewModel.isSignUp ? "Sign up with Google" : "Continue with Google")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.primary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 52)
+                .frame(height: 50)
                 .background(Color(.secondarySystemGroupedBackground))
                 .clipShape(.rect(cornerRadius: 14))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color(.separator).opacity(0.4), lineWidth: 0.5)
+                        .stroke(Color(.separator).opacity(0.3), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
             }
             .disabled(viewModel.isGoogleLoading)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: viewModel.isGoogleLoading)
@@ -212,21 +266,21 @@ struct AuthenticationView: View {
     private var dividerRow: some View {
         HStack(spacing: 14) {
             Rectangle()
-                .fill(Color(.separator).opacity(0.25))
+                .fill(Color(.separator).opacity(0.2))
                 .frame(height: 0.5)
-            Text("or continue with email")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.tertiary)
+            Text("or")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.quaternary)
                 .fixedSize()
             Rectangle()
-                .fill(Color(.separator).opacity(0.25))
+                .fill(Color(.separator).opacity(0.2))
                 .frame(height: 0.5)
         }
     }
 
     private var emailFormCard: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 if viewModel.isSignUp {
                     StyledTextField(
                         icon: "person.fill",
@@ -241,7 +295,7 @@ struct AuthenticationView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     StyledTextField(
                         icon: "envelope.fill",
                         placeholder: "Student Email",
@@ -266,7 +320,7 @@ struct AuthenticationView: View {
                     if viewModel.showStudentEmailWarning {
                         ValidationLabel(
                             icon: "info.circle.fill",
-                            text: "Tip: Use your school email for full access. Personal emails work too.",
+                            text: "Tip: Use your school email for full access",
                             style: .info
                         )
                     }
@@ -274,23 +328,40 @@ struct AuthenticationView: View {
                 .animation(.snappy(duration: 0.25), value: viewModel.showEmailWarning)
                 .animation(.snappy(duration: 0.25), value: viewModel.showStudentEmailWarning)
 
-                StyledSecureField(
-                    icon: "lock.fill",
-                    placeholder: "Password",
-                    text: $viewModel.password,
-                    isFocused: activeField == .password
-                )
-                .focused($focusedField, equals: .password)
-                .textContentType(viewModel.isSignUp ? .newPassword : .password)
-                .submitLabel(viewModel.isSignUp ? .next : .go)
-                .onSubmit {
-                    if viewModel.isSignUp {
-                        focusedField = .confirm
-                    } else {
-                        viewModel.signInWithEmail()
+                VStack(alignment: .leading, spacing: 0) {
+                    StyledSecureField(
+                        icon: "lock.fill",
+                        placeholder: "Password",
+                        text: $viewModel.password,
+                        isFocused: activeField == .password
+                    )
+                    .focused($focusedField, equals: .password)
+                    .textContentType(viewModel.isSignUp ? .newPassword : .password)
+                    .submitLabel(viewModel.isSignUp ? .next : .go)
+                    .onSubmit {
+                        if viewModel.isSignUp {
+                            focusedField = .confirm
+                        } else {
+                            viewModel.signInWithEmail()
+                        }
+                    }
+                    .modifier(ShakeEffect(shakes: shakePassword ? 2 : 0))
+
+                    if !viewModel.isSignUp {
+                        HStack {
+                            Spacer()
+                            Button {
+                                showForgotPassword = true
+                            } label: {
+                                Text("Forgot password?")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.top, 6)
+                        .padding(.trailing, 2)
                     }
                 }
-                .modifier(ShakeEffect(shakes: shakePassword ? 2 : 0))
 
                 if viewModel.isSignUp {
                     passwordStrengthSection
@@ -309,11 +380,14 @@ struct AuthenticationView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
 
                     if !viewModel.confirmPassword.isEmpty {
-                        ValidationLabel(
-                            icon: viewModel.passwordsMatch ? "checkmark.circle.fill" : "xmark.circle.fill",
-                            text: viewModel.passwordsMatch ? "Passwords match" : "Passwords don't match",
-                            style: viewModel.passwordsMatch ? .success : .error
-                        )
+                        HStack(spacing: 5) {
+                            Image(systemName: viewModel.passwordsMatch ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .font(.system(size: 11))
+                            Text(viewModel.passwordsMatch ? "Passwords match" : "Passwords don't match")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(viewModel.passwordsMatch ? .green : .red.opacity(0.8))
+                        .padding(.leading, 4)
                         .transition(.opacity)
                     }
                 }
@@ -326,40 +400,7 @@ struct AuthenticationView: View {
             }
 
             submitButton
-                .padding(.top, 18)
-
-            HStack {
-                Button {
-                    focusedField = nil
-                    withAnimation(.snappy(duration: 0.35)) {
-                        viewModel.toggleMode()
-                        activeField = nil
-                    }
-                } label: {
-                    Group {
-                        if viewModel.isSignUp {
-                            Text("Have an account? ") + Text("Sign In").fontWeight(.semibold)
-                        } else {
-                            Text("New here? ") + Text("Create Account").fontWeight(.semibold)
-                        }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                if !viewModel.isSignUp {
-                    Button {
-                        showForgotPassword = true
-                    } label: {
-                        Text("Forgot?")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-                    }
-                }
-            }
-            .padding(.top, 12)
+                .padding(.top, 16)
 
             if !viewModel.isSignUp && viewModel.authService.failedAttemptCount > 0 && !viewModel.isLockedOut {
                 HStack(spacing: 4) {
@@ -369,32 +410,26 @@ struct AuthenticationView: View {
                         .font(.caption2.weight(.medium))
                 }
                 .foregroundStyle(.orange)
-                .padding(.top, 8)
+                .padding(.top, 10)
                 .transition(.opacity)
             }
         }
     }
 
     private var passwordStrengthSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
                     Capsule()
-                        .fill(Color(.quaternarySystemFill))
-                        .frame(height: 4)
-
-                    Capsule()
-                        .fill(viewModel.passwordStrength.color.gradient)
-                        .frame(width: geo.size.width * viewModel.passwordStrength.progress, height: 4)
-                        .animation(.snappy, value: viewModel.passwordStrength)
+                        .fill(strengthBarColor(index: index))
+                        .frame(height: 3)
                 }
             }
-            .frame(height: 4)
 
             if !viewModel.password.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: strengthIcon)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                     Text(viewModel.passwordStrength.label)
                         .font(.caption2.weight(.semibold))
                 }
@@ -402,17 +437,17 @@ struct AuthenticationView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
 
                 let requirements = viewModel.passwordRequirements
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: 5) {
                     ForEach(requirements) { req in
                         HStack(spacing: 3) {
                             Image(systemName: req.isMet ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 9))
+                                .font(.system(size: 8))
                             Text(req.label)
                                 .font(.system(size: 10, weight: .medium))
                         }
                         .foregroundStyle(req.isMet ? .green : .secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
                         .background(
                             Capsule()
                                 .fill(req.isMet ? Color.green.opacity(0.08) : Color(.quaternarySystemFill))
@@ -421,6 +456,15 @@ struct AuthenticationView: View {
                 }
                 .animation(.snappy, value: viewModel.password)
             }
+        }
+    }
+
+    private func strengthBarColor(index: Int) -> Color {
+        switch viewModel.passwordStrength {
+        case .empty: return Color(.quaternarySystemFill)
+        case .weak: return index == 0 ? .red : Color(.quaternarySystemFill)
+        case .medium: return index <= 1 ? .orange : Color(.quaternarySystemFill)
+        case .strong: return .green
         }
     }
 
@@ -460,7 +504,7 @@ struct AuthenticationView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: 52)
             .foregroundStyle(.white)
             .background {
                 if viewModel.isLockedOut {
@@ -474,7 +518,7 @@ struct AuthenticationView: View {
                         )
                     )
                 } else {
-                    RoundedRectangle(cornerRadius: 14).fill(Color.orange.opacity(0.35))
+                    RoundedRectangle(cornerRadius: 14).fill(Color.orange.opacity(0.3))
                 }
             }
             .clipShape(.rect(cornerRadius: 14))
@@ -490,9 +534,9 @@ struct AuthenticationView: View {
             ZStack {
                 Circle()
                     .fill(Color.red.opacity(0.1))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                 Image(systemName: "lock.trianglebadge.exclamationmark.fill")
-                    .font(.system(size: 17))
+                    .font(.system(size: 16))
                     .foregroundStyle(.red)
                     .symbolEffect(.pulse, isActive: true)
             }
@@ -527,44 +571,50 @@ struct AuthenticationView: View {
     @ViewBuilder
     private var inlineError: some View {
         if viewModel.showInlineError, let message = viewModel.errorMessage {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 14))
-                Text(message)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Oops")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.red)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button {
                     viewModel.dismissError()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
                 }
             }
-            .foregroundStyle(.red)
             .padding(12)
             .background(Color.red.opacity(0.06))
-            .clipShape(.rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: 12))
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 12)
                     .stroke(Color.red.opacity(0.1), lineWidth: 0.5)
             )
             .transition(.move(edge: .top).combined(with: .opacity))
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
         }
     }
 
     private var studentBadge: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: "graduationcap.fill")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.orange)
-            Text("Works with school emails, college emails & personal emails")
+            Text("Works with school, college & personal emails")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 40)
+        .frame(height: 38)
     }
 
     private var termsFooter: some View {
@@ -641,13 +691,13 @@ private struct StyledTextField: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 52)
+        .frame(height: 50)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(
-                    isFocused ? Color.orange.opacity(0.5) : Color(.separator).opacity(0.15),
+                    isFocused ? Color.orange.opacity(0.5) : Color(.separator).opacity(0.12),
                     lineWidth: isFocused ? 1.5 : 0.5
                 )
         )
@@ -693,13 +743,13 @@ private struct StyledSecureField: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 52)
+        .frame(height: 50)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(
-                    isFocused ? Color.orange.opacity(0.5) : Color(.separator).opacity(0.15),
+                    isFocused ? Color.orange.opacity(0.5) : Color(.separator).opacity(0.12),
                     lineWidth: isFocused ? 1.5 : 0.5
                 )
         )
