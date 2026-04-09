@@ -24,13 +24,15 @@ nonisolated struct BSOrgUnitInfo: Codable, Sendable, Hashable {
     let code: String?
 }
 
-nonisolated struct BSMyEnrollment: Codable, Sendable {
+nonisolated struct BSMyEnrollment: Identifiable, Codable, Sendable, Hashable {
     let orgUnit: BSEnrollmentOrgUnit
     let access: BSAccess?
     let completion: BSCompletion?
+
+    var id: Int { orgUnit.id }
 }
 
-nonisolated struct BSEnrollmentOrgUnit: Codable, Sendable {
+nonisolated struct BSEnrollmentOrgUnit: Codable, Sendable, Hashable {
     let id: Int
     let type: BSOrgUnitType?
     let name: String
@@ -48,7 +50,7 @@ nonisolated struct BSEnrollmentOrgUnit: Codable, Sendable {
     }
 }
 
-nonisolated struct BSOrgUnitType: Codable, Sendable {
+nonisolated struct BSOrgUnitType: Codable, Sendable, Hashable {
     let id: Int
     let code: String?
     let name: String?
@@ -60,7 +62,7 @@ nonisolated struct BSOrgUnitType: Codable, Sendable {
     }
 }
 
-nonisolated struct BSAccess: Codable, Sendable {
+nonisolated struct BSAccess: Codable, Sendable, Hashable {
     let isActive: Bool?
     let startDate: String?
     let endDate: String?
@@ -78,7 +80,7 @@ nonisolated struct BSAccess: Codable, Sendable {
     }
 }
 
-nonisolated struct BSCompletion: Codable, Sendable {
+nonisolated struct BSCompletion: Codable, Sendable, Hashable {
     let completedDate: String?
     let completionDate: String?
     let expiryDate: String?
