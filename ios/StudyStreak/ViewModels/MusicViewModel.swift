@@ -687,7 +687,7 @@ class MusicViewModel {
         if player.state.playbackStatus == .playing || player.state.playbackStatus == .paused {
             player.pause()
         }
-        player.queue.entries = []
+        player.queue = ApplicationMusicPlayer.Queue()
         musicService.stopProgressTracking()
         musicService.appleMusicPlaybackStatus = .stopped
     }
@@ -804,10 +804,24 @@ class MusicViewModel {
         }
 
         let player = ApplicationMusicPlayer.shared
-        if player.state.playbackStatus == .playing {
+        let status = player.state.playbackStatus
+        if status == .playing {
             player.pause()
             isPlayingMusic = false
             musicService.stopProgressTracking()
+        } else if status == .paused {
+            Task {
+                do {
+                    musicService.configureAudioSessionForAppleMusic()
+                    try await player.play()
+                    isPlayingMusic = true
+                    musicService.startProgressTracking()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    syncFromAppleMusicPlayer()
+                } catch {
+                    showError(musicService.mapPlaybackError(error))
+                }
+            }
         } else if !player.queue.entries.isEmpty {
             Task {
                 do {

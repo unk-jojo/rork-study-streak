@@ -49,7 +49,7 @@ class MusicService {
     func configureAudioSessionForAppleMusic() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .duckOthers])
             try session.setActive(true, options: [])
         } catch {
             lastPlaybackError = "Audio session error: \(error.localizedDescription)"
@@ -70,18 +70,20 @@ class MusicService {
         let player = ApplicationMusicPlayer.shared
 
         stateObserver = player.state.objectWillChange
-            .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
+            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.syncPlaybackState()
+                    guard let self else { return }
+                    self.syncPlaybackState()
                 }
             }
 
         queueObserver = player.queue.objectWillChange
-            .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
+            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.syncQueueState()
+                    guard let self else { return }
+                    self.syncQueueState()
                 }
             }
     }
@@ -98,12 +100,15 @@ class MusicService {
     func syncQueueState() {
         let player = ApplicationMusicPlayer.shared
         let previousEntry = currentQueueEntry
-        currentQueueEntry = player.queue.currentEntry
-        queueTrackCount = player.queue.entries.count
+        let newEntry = player.queue.currentEntry
+        let newCount = player.queue.entries.count
+        
+        currentQueueEntry = newEntry
+        queueTrackCount = newCount
 
-        if let prev = previousEntry, let current = currentQueueEntry, prev.id != current.id {
+        if let prev = previousEntry, let current = newEntry, prev.id != current.id {
             onQueueEntryChanged?()
-        } else if previousEntry == nil && currentQueueEntry != nil {
+        } else if previousEntry == nil && newEntry != nil {
             onQueueEntryChanged?()
         }
     }
@@ -819,10 +824,10 @@ class MusicService {
             }
 
             let player = ApplicationMusicPlayer.shared
-            player.queue = [song]
+            player.queue = ApplicationMusicPlayer.Queue(for: [song])
             try await player.prepareToPlay()
             try await player.play()
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(500))
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
@@ -1396,10 +1401,10 @@ class MusicService {
             }
 
             let player = ApplicationMusicPlayer.shared
-            player.queue = [song]
+            player.queue = ApplicationMusicPlayer.Queue(for: [song])
             try await player.prepareToPlay()
             try await player.play()
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(500))
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
