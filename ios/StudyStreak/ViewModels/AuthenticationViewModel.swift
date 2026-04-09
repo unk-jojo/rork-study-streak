@@ -21,6 +21,15 @@ class AuthenticationViewModel {
     var lockoutTimer: Timer?
     var lockoutSecondsRemaining: Int = 0
 
+    var showVerification: Bool = false
+    var verificationCode: [String] = Array(repeating: "", count: 6)
+    var verificationError: String?
+    var isVerifying: Bool = false
+    var canResend: Bool = false
+    var resendCountdown: Int = 0
+    private var resendTimer: Timer?
+    private var pendingVerificationCode: String?
+
     init(authService: AuthenticationService) {
         self.authService = authService
     }
@@ -106,7 +115,6 @@ class AuthenticationViewModel {
 
     func signInWithEmail() {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedEmail.isEmpty, !password.isEmpty else {
             showInlineErrorMessage("Please fill in all fields.")
@@ -126,23 +134,103 @@ class AuthenticationViewModel {
                 showInlineErrorMessage("Passwords don't match.")
                 return
             }
+
+            isLoading = true
+            let code = authService.generateVerificationCode(for: trimmedEmail)
+            pendingVerificationCode = code
+            isLoading = false
+            dismissError()
+            withAnimation(.snappy(duration: 0.4)) {
+                showVerification = true
+            }
+            startResendCountdown()
+            return
         }
 
         isLoading = true
-        let result = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: isSignUp)
+        let result = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: false)
         isLoading = false
 
         switch result {
         case .success:
-            if isSignUp, !trimmedName.isEmpty {
-                authService.updateDisplayName(trimmedName)
-            }
             dismissError()
             clearFields()
         case .failure(let error):
             showInlineErrorMessage(error.localizedDescription)
             if authService.isLockedOut {
                 startLockoutCountdown()
+            }
+        }
+    }
+
+    func submitVerificationCode() {
+        let enteredCode = verificationCode.joined()
+        guard enteredCode.count == 6 else {
+            verificationError = "Please enter all 6 digits."
+            return
+        }
+
+        isVerifying = true
+        let result = authService.verifyCode(enteredCode)
+        isVerifying = false
+
+        switch result {
+        case .success:
+            let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let signUpResult = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: true)
+            switch signUpResult {
+            case .success:
+                if !trimmedName.isEmpty {
+                    authService.updateDisplayName(trimmedName)
+                }
+                dismissVerification()
+                dismissError()
+                clearFields()
+            case .failure(let error):
+                verificationError = error.localizedDescription
+            }
+        case .failure(let error):
+            verificationError = error.localizedDescription
+            verificationCode = Array(repeating: "", count: 6)
+        }
+    }
+
+    func resendVerificationCode() {
+        guard canResend else { return }
+        if let code = authService.resendVerificationCode() {
+            pendingVerificationCode = code
+            verificationError = nil
+            verificationCode = Array(repeating: "", count: 6)
+            startResendCountdown()
+        }
+    }
+
+    func dismissVerification() {
+        withAnimation(.snappy(duration: 0.3)) {
+            showVerification = false
+        }
+        verificationCode = Array(repeating: "", count: 6)
+        verificationError = nil
+        pendingVerificationCode = nil
+        resendTimer?.invalidate()
+        resendTimer = nil
+    }
+
+    private func startResendCountdown() {
+        canResend = false
+        resendCountdown = 60
+        resendTimer?.invalidate()
+        resendTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.resendCountdown -= 1
+                if self.resendCountdown <= 0 {
+                    self.canResend = true
+                    self.resendTimer?.invalidate()
+                    self.resendTimer = nil
+                }
             }
         }
     }

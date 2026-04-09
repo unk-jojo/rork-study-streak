@@ -20,52 +20,70 @@ struct AuthenticationView: View {
         ZStack {
             background
 
-            ScrollView {
-                VStack(spacing: 0) {
-                    Spacer().frame(height: 52)
-
-                    brandHero
-
-                    Spacer().frame(height: 36)
-
-                    emailFormCard
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 14)
-
-                    inlineError
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 20)
-
-                    dividerRow
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 20)
-
-                    socialSignInSection
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 16)
-
-                    guestSignInButton
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 20)
-
-                    accountSwitchRow
-                        .padding(.horizontal, 24)
-
-                    Spacer().frame(height: 16)
-
-                    termsFooter
-
-                    Spacer().frame(height: 50)
+            if viewModel.showVerification {
+                ScrollView {
+                    EmailVerificationView(viewModel: viewModel)
+                        .padding(.top, 40)
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .scrollIndicators(.hidden)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                    removal: .move(edge: .trailing).combined(with: .opacity)
+                ))
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer().frame(height: 52)
+
+                        brandHero
+
+                        Spacer().frame(height: 36)
+
+                        emailFormCard
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 14)
+
+                        inlineError
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 20)
+
+                        dividerRow
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 20)
+
+                        socialSignInSection
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 16)
+
+                        guestSignInButton
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 20)
+
+                        accountSwitchRow
+                            .padding(.horizontal, 24)
+
+                        Spacer().frame(height: 16)
+
+                        termsFooter
+
+                        Spacer().frame(height: 50)
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .scrollIndicators(.hidden)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .leading).combined(with: .opacity),
+                    removal: .move(edge: .leading).combined(with: .opacity)
+                ))
             }
-            .scrollDismissesKeyboard(.interactively)
-            .scrollIndicators(.hidden)
         }
+        .animation(.snappy(duration: 0.4), value: viewModel.showVerification)
         .alert("Reset Password", isPresented: $showForgotPassword) {
             TextField("Email address", text: $forgotPasswordEmail)
                 .textInputAutocapitalization(.never)

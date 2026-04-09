@@ -13,6 +13,12 @@ class AuthenticationService {
     var isAppLocked: Bool = false
     var autoLockTimeout: AutoLockTimeout = .immediately
 
+    private var pendingVerificationCode: String?
+    private var pendingVerificationEmail: String?
+    private var verificationCodeExpiry: Date?
+    private var verificationAttempts: Int = 0
+    private let maxVerificationAttempts = 5
+
     private let userKey = "current_user"
     private let appLockKey = "app_lock_enabled"
     private let autoLockKey = "auto_lock_timeout"
@@ -330,6 +336,52 @@ class AuthenticationService {
         try? keychain.saveString(newSalt, for: "salt_\(sanitizedEmail)")
         try? keychain.saveString(newHash, for: "pwd_\(sanitizedEmail)")
         return .success(())
+    }
+
+    func generateVerificationCode(for email: String) -> String {
+        let code = String(format: "%06d", Int.random(in: 0...999999))
+        pendingVerificationCode = code
+        pendingVerificationEmail = sanitizeEmail(email)
+        verificationCodeExpiry = Date().addingTimeInterval(600)
+        verificationAttempts = 0
+        return code
+    }
+
+    func verifyCode(_ code: String) -> Result<Void, AuthError> {
+        guard let expectedCode = pendingVerificationCode,
+              let expiry = verificationCodeExpiry else {
+            return .failure(.verificationExpired)
+        }
+
+        guard Date() < expiry else {
+            clearVerification()
+            return .failure(.verificationExpired)
+        }
+
+        verificationAttempts += 1
+        guard verificationAttempts <= maxVerificationAttempts else {
+            clearVerification()
+            return .failure(.tooManyVerificationAttempts)
+        }
+
+        guard code == expectedCode else {
+            return .failure(.invalidVerificationCode)
+        }
+
+        clearVerification()
+        return .success(())
+    }
+
+    func resendVerificationCode() -> String? {
+        guard let email = pendingVerificationEmail else { return nil }
+        return generateVerificationCode(for: email)
+    }
+
+    private func clearVerification() {
+        pendingVerificationCode = nil
+        pendingVerificationEmail = nil
+        verificationCodeExpiry = nil
+        verificationAttempts = 0
     }
 
     func deleteAccount() {
@@ -731,6 +783,9 @@ class AuthenticationService {
         case emailAlreadyInUse
         case notStudentEmail
         case samePassword
+        case invalidVerificationCode
+        case verificationExpired
+        case tooManyVerificationAttempts
         case unknown
 
         nonisolated var errorDescription: String? {
@@ -743,6 +798,9 @@ class AuthenticationService {
             case .accountLocked: return "Too many failed attempts. Please wait before trying again."
             case .emailAlreadyInUse: return "An account with this email already exists. Try signing in instead."
             case .samePassword: return "New password must be different from your current password."
+            case .invalidVerificationCode: return "Incorrect verification code. Please try again."
+            case .verificationExpired: return "Verification code has expired. Please request a new one."
+            case .tooManyVerificationAttempts: return "Too many incorrect attempts. Please request a new code."
             case .unknown: return "Something went wrong. Please try again."
             }
         }
