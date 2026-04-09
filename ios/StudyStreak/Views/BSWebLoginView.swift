@@ -395,7 +395,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             }
         }
 
-        loadURL(in: webView)
+        context.coordinator.webViewRef = webView
+        discoverAndLoad(in: webView, coordinator: context.coordinator)
         return webView
     }
 
@@ -405,11 +406,13 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             context.coordinator.hasDetectedLogin = false
             context.coordinator.navigationCount = 0
             context.coordinator.jsDetectedLogin = false
-            loadURL(in: uiView)
+            context.coordinator.fallbackAttempt = 0
+            context.coordinator.isDiscovering = false
+            discoverAndLoad(in: uiView, coordinator: context.coordinator)
         }
     }
 
-    private func loadURL(in webView: WKWebView) {
+    func cleanBaseURL() -> String {
         var cleanURL = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanURL.hasPrefix("https://") && !cleanURL.hasPrefix("http://") {
             cleanURL = "https://\(cleanURL)"
@@ -417,13 +420,125 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         while cleanURL.hasSuffix("/") {
             cleanURL = String(cleanURL.dropLast())
         }
+        if cleanURL.hasSuffix("/d2l/home") {
+            cleanURL = String(cleanURL.dropLast(9))
+        }
+        if cleanURL.hasSuffix("/d2l/login") {
+            cleanURL = String(cleanURL.dropLast(10))
+        }
+        if cleanURL.hasSuffix("/d2l/lp/auth/login/login.d2l") {
+            cleanURL = String(cleanURL.dropLast(27))
+        }
         if cleanURL.hasSuffix("/d2l") {
             cleanURL = String(cleanURL.dropLast(4))
         }
+        return cleanURL
+    }
 
-        if let url = URL(string: "\(cleanURL)/d2l/home") {
-            webView.load(URLRequest(url: url))
+    private func discoverAndLoad(in webView: WKWebView, coordinator: Coordinator) {
+        let baseURL = cleanBaseURL()
+        coordinator.isDiscovering = true
+        coordinator.discoveryBaseURL = baseURL
+
+        Task {
+            let resolvedURL = await discoverBrightspaceServer(baseURL: baseURL)
+            await MainActor.run {
+                coordinator.isDiscovering = false
+                if let resolved = resolvedURL, let url = URL(string: resolved) {
+                    coordinator.resolvedBaseURL = resolved.replacingOccurrences(of: "/d2l/home", with: "").replacingOccurrences(of: "/d2l/login", with: "").replacingOccurrences(of: "/d2l/lp/auth/login/login.d2l", with: "")
+                    while coordinator.resolvedBaseURL?.hasSuffix("/") == true {
+                        coordinator.resolvedBaseURL = String(coordinator.resolvedBaseURL!.dropLast())
+                    }
+                    webView.load(URLRequest(url: url))
+                } else {
+                    if let url = URL(string: "\(baseURL)/d2l/home") {
+                        coordinator.resolvedBaseURL = baseURL
+                        webView.load(URLRequest(url: url))
+                    }
+                }
+            }
         }
+    }
+
+    private func discoverBrightspaceServer(baseURL: String) async -> String? {
+        let pathsToTry = [
+            "/d2l/home",
+            "/d2l/login",
+            "/d2l/lp/auth/login/login.d2l",
+            ""
+        ]
+
+        for path in pathsToTry {
+            let testURL = "\(baseURL)\(path)"
+            guard let url = URL(string: testURL) else { continue }
+
+            var request = URLRequest(url: url)
+            request.httpMethod = "HEAD"
+            request.timeoutInterval = 10
+
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                if let httpResponse = response as? HTTPURLResponse {
+                    let status = httpResponse.statusCode
+                    if status >= 200 && status < 400 {
+                        if status >= 300, let location = httpResponse.value(forHTTPHeaderField: "Location") {
+                            return location
+                        }
+                        return testURL
+                    }
+                    if status == 401 || status == 403 {
+                        return testURL
+                    }
+                }
+            } catch let error as URLError where error.code == .cannotFindHost || error.code == .dnsLookupFailed {
+                continue
+            } catch let error as URLError where error.code == .timedOut {
+                continue
+            } catch {
+                let nsError = error as NSError
+                if nsError.code == NSURLErrorServerCertificateUntrusted || nsError.code == NSURLErrorSecureConnectionFailed {
+                    return testURL
+                }
+                continue
+            }
+        }
+
+        let altPrefixes = ["https://brightspace.", "https://d2l.", "https://learn.", "https://lms."]
+        let host = baseURL.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        let hostParts = host.components(separatedBy: ".")
+
+        if hostParts.count >= 2 {
+            let domain: String
+            if hostParts.count == 2 {
+                domain = host
+            } else {
+                domain = hostParts.dropFirst().joined(separator: ".")
+            }
+
+            for prefix in altPrefixes {
+                let altURL = "\(prefix)\(domain)/d2l/home"
+                if altURL == "\(baseURL)/d2l/home" { continue }
+                guard let url = URL(string: altURL) else { continue }
+
+                var request = URLRequest(url: url)
+                request.httpMethod = "HEAD"
+                request.timeoutInterval = 8
+
+                do {
+                    let (_, response) = try await URLSession.shared.data(for: request)
+                    if let httpResponse = response as? HTTPURLResponse {
+                        let status = httpResponse.statusCode
+                        if (status >= 200 && status < 400) || status == 401 || status == 403 {
+                            return altURL
+                        }
+                    }
+                } catch {
+                    continue
+                }
+            }
+        }
+
+        return nil
     }
 
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -434,6 +549,17 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         var progressObservation: NSKeyValueObservation?
         var titleObservation: NSKeyValueObservation?
         var navigationCount = 0
+        var fallbackAttempt = 0
+        var isDiscovering = false
+        var discoveryBaseURL: String?
+        var resolvedBaseURL: String?
+        weak var webViewRef: WKWebView?
+
+        private let fallbackPaths = [
+            "/d2l/login",
+            "/d2l/lp/auth/login/login.d2l",
+            ""
+        ]
 
         init(parent: BSWebViewRepresentable) {
             self.parent = parent
@@ -539,21 +665,42 @@ struct BSWebViewRepresentable: UIViewRepresentable {
 
         nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             Task { @MainActor in
-                parent.isLoading = false
                 let nsError = error as NSError
                 guard nsError.code != NSURLErrorCancelled else { return }
+
+                let isHostError = nsError.code == NSURLErrorCannotFindHost ||
+                    nsError.code == NSURLErrorDNSLookupFailed ||
+                    nsError.code == NSURLErrorTimedOut ||
+                    nsError.code == NSURLErrorCannotConnectToHost ||
+                    nsError.code == NSURLErrorNetworkConnectionLost
+
+                if isHostError && fallbackAttempt < fallbackPaths.count {
+                    let baseURL = resolvedBaseURL ?? discoveryBaseURL ?? parent.cleanBaseURL()
+                    let fallbackPath = fallbackPaths[fallbackAttempt]
+                    fallbackAttempt += 1
+
+                    let fallbackURLString = "\(baseURL)\(fallbackPath)"
+                    if let fallbackURL = URL(string: fallbackURLString) {
+                        webView.load(URLRequest(url: fallbackURL))
+                        return
+                    }
+                }
+
+                parent.isLoading = false
 
                 switch nsError.code {
                 case NSURLErrorNotConnectedToInternet:
                     parent.errorMessage = "No internet connection. Check your connection and try again."
                 case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-                    parent.errorMessage = "Could not find this Brightspace server. Double-check your institution URL — it should look like \"myschool.brightspace.com\"."
+                    parent.errorMessage = "Could not find this Brightspace server. Double-check your institution URL — it should look like \"myschool.brightspace.com\".\n\nTip: Try searching for your school name instead of typing the URL manually."
                 case NSURLErrorTimedOut:
-                    parent.errorMessage = "Connection timed out. The server may be slow or temporarily unavailable."
+                    parent.errorMessage = "Connection timed out. The server may be slow or temporarily unavailable. Try again in a moment."
                 case NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed:
-                    parent.errorMessage = "Secure connection failed. Your school's server certificate could not be verified."
+                    parent.errorMessage = "Secure connection failed. Your school's server certificate could not be verified. Try using your school's VPN if available."
                 case NSURLErrorNetworkConnectionLost:
                     parent.errorMessage = "Connection was lost. Please check your network and try again."
+                case NSURLErrorCannotConnectToHost:
+                    parent.errorMessage = "Cannot reach the Brightspace server. The server may be down for maintenance. Try again later."
                 default:
                     parent.errorMessage = "Could not connect to Brightspace. Please verify the URL and try again.\n\nError: \(nsError.localizedDescription)"
                 }
@@ -562,6 +709,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
 
         nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             Task { @MainActor in
+                let nsError = error as NSError
+                guard nsError.code != NSURLErrorCancelled else { return }
                 parent.isLoading = false
             }
         }
