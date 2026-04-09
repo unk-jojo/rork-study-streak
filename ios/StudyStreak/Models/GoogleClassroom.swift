@@ -33,6 +33,8 @@ nonisolated struct GCCourseWork: Identifiable, Codable, Sendable, Hashable {
     let maxPoints: Double?
     let creationTime: String?
     let updateTime: String?
+    let materials: [GCMaterialItem]?
+    let topicId: String?
 
     var isPublished: Bool {
         state == "PUBLISHED"
@@ -170,4 +172,24 @@ nonisolated struct GCTokenResponse: Codable, Sendable {
     let token_type: String
     let scope: String?
     let refresh_token: String?
+}
+
+nonisolated struct GCActivityItem: Identifiable, Sendable {
+    let id: String
+    let type: ActivityType
+    let title: String
+    let subtitle: String?
+    let courseName: String
+    let courseId: String
+    let date: Date?
+    let icon: String
+    let color: String
+    let alternateLink: String?
+
+    nonisolated enum ActivityType: Sendable {
+        case assignment
+        case announcement
+        case material
+        case gradeReturned
+    }
 }

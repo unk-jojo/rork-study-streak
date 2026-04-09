@@ -36,6 +36,7 @@ class GoogleClassroomViewModel {
 
     enum ClassroomTab: String, CaseIterable {
         case upcoming = "Upcoming"
+        case stream = "Stream"
         case courses = "Courses"
         case announcements = "News"
         case grades = "Grades"
@@ -739,6 +740,8 @@ class GoogleClassroomViewModel {
     var submissionError: String?
     var submissionSuccess: Bool = false
 
+    var classmates: [String: [GCStudent]] = [:]
+    var isLoadingClassmates: [String: Bool] = [:]
     var courseSearchText: String = ""
 
     var filteredCourses: [GCCourse] {
@@ -859,6 +862,184 @@ class GoogleClassroomViewModel {
         } catch {
             submissionError = error.localizedDescription
         }
+    }
+
+    func loadClassmates(for courseId: String) async {
+        isLoadingClassmates[courseId] = true
+        defer { isLoadingClassmates[courseId] = false }
+        do {
+            let mates = try await service.fetchClassmates(courseId: courseId)
+            classmates[courseId] = mates
+        } catch {
+            classmates[courseId] = []
+        }
+    }
+
+    var activityStream: [GCActivityItem] {
+        var items: [GCActivityItem] = []
+
+        for course in courses {
+            if let work = courseWork[course.id] {
+                for item in work {
+                    let date = parseISO(item.creationTime)
+                    let sub = submissions[item.id]
+                    if let grade = sub?.assignedGrade, sub?.state == "RETURNED" {
+                        items.append(GCActivityItem(
+                            id: "grade_\(item.id)",
+                            type: .gradeReturned,
+                            title: "Grade: \(Int(grade))/\(Int(item.maxPoints ?? 100))",
+                            subtitle: item.title,
+                            courseName: course.name,
+                            courseId: course.id,
+                            date: parseISO(item.updateTime) ?? date,
+                            icon: "checkmark.seal.fill",
+                            color: "green",
+                            alternateLink: item.alternateLink
+                        ))
+                    }
+                    items.append(GCActivityItem(
+                        id: "work_\(item.id)",
+                        type: .assignment,
+                        title: item.title,
+                        subtitle: item.workType == "ASSIGNMENT" ? "Assignment" : item.workType == "SHORT_ANSWER_QUESTION" ? "Question" : "Coursework",
+                        courseName: course.name,
+                        courseId: course.id,
+                        date: date,
+                        icon: "doc.text.fill",
+                        color: "blue",
+                        alternateLink: item.alternateLink
+                    ))
+                }
+            }
+
+            if let anns = announcements[course.id] {
+                for ann in anns {
+                    items.append(GCActivityItem(
+                        id: "ann_\(ann.id)",
+                        type: .announcement,
+                        title: String(ann.text.prefix(120)),
+                        subtitle: nil,
+                        courseName: course.name,
+                        courseId: course.id,
+                        date: parseISO(ann.creationTime),
+                        icon: "megaphone.fill",
+                        color: "purple",
+                        alternateLink: ann.alternateLink
+                    ))
+                }
+            }
+
+            if let mats = courseMaterials[course.id] {
+                for mat in mats {
+                    items.append(GCActivityItem(
+                        id: "mat_\(mat.id)",
+                        type: .material,
+                        title: mat.title ?? "Material",
+                        subtitle: mat.description,
+                        courseName: course.name,
+                        courseId: course.id,
+                        date: parseISO(mat.creationTime),
+                        icon: "folder.fill",
+                        color: "orange",
+                        alternateLink: mat.alternateLink
+                    ))
+                }
+            }
+        }
+
+        return items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+    }
+
+    var estimatedGPA: Double? {
+        let summaries = courseGradeSummaries
+        guard !summaries.isEmpty else { return nil }
+        let totalPoints = summaries.reduce(0.0) { $0 + gpaPoints(for: $1.average) }
+        return totalPoints / Double(summaries.count)
+    }
+
+    func gpaPoints(for percentage: Double) -> Double {
+        switch percentage {
+        case 93...200: return 4.0
+        case 90..<93: return 3.7
+        case 87..<90: return 3.3
+        case 83..<87: return 3.0
+        case 80..<83: return 2.7
+        case 77..<80: return 2.3
+        case 73..<77: return 2.0
+        case 70..<73: return 1.7
+        case 67..<70: return 1.3
+        case 60..<67: return 1.0
+        default: return 0.0
+        }
+    }
+
+    func estimatedStudyTime(for work: GCCourseWork) -> String {
+        let baseMinutes: Int
+        switch work.workType {
+        case "ASSIGNMENT": baseMinutes = 45
+        case "SHORT_ANSWER_QUESTION": baseMinutes = 15
+        case "MULTIPLE_CHOICE_QUESTION": baseMinutes = 10
+        default: baseMinutes = 30
+        }
+        let pointsMultiplier = min(2.0, (work.maxPoints ?? 50) / 50.0)
+        let minutes = Int(Double(baseMinutes) * pointsMultiplier)
+        if minutes >= 60 {
+            let hours = minutes / 60
+            let remaining = minutes % 60
+            return remaining > 0 ? "\(hours)h \(remaining)m" : "\(hours)h"
+        }
+        return "\(minutes)m"
+    }
+
+    var missingWorkPriority: [(course: GCCourse, work: GCCourseWork, daysOverdue: Int)] {
+        var result: [(course: GCCourse, work: GCCourseWork, daysOverdue: Int)] = []
+        let now = Date()
+        for course in courses {
+            guard let work = courseWork[course.id] else { continue }
+            for item in work {
+                guard let due = item.dueAsDate, due < now else { continue }
+                let sub = submissions[item.id]
+                guard sub == nil || !(sub?.isCompleted ?? false) else { continue }
+                let days = max(1, Calendar.current.dateComponents([.day], from: due, to: now).day ?? 1)
+                result.append((course: course, work: item, daysOverdue: days))
+            }
+        }
+        return result.sorted { $0.daysOverdue > $1.daysOverdue }
+    }
+
+    var totalStudyTimeThisWeek: String {
+        let upcoming = upcomingAssignments()
+        let weekEnd = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
+        let thisWeekWork = upcoming.filter {
+            guard let due = $0.work.dueAsDate else { return false }
+            return due <= weekEnd
+        }
+        var totalMinutes = 0
+        for item in thisWeekWork {
+            let base: Int
+            switch item.work.workType {
+            case "ASSIGNMENT": base = 45
+            case "SHORT_ANSWER_QUESTION": base = 15
+            case "MULTIPLE_CHOICE_QUESTION": base = 10
+            default: base = 30
+            }
+            let mult = min(2.0, (item.work.maxPoints ?? 50) / 50.0)
+            totalMinutes += Int(Double(base) * mult)
+        }
+        if totalMinutes >= 60 {
+            let hours = totalMinutes / 60
+            let remaining = totalMinutes % 60
+            return remaining > 0 ? "~\(hours)h \(remaining)m" : "~\(hours)h"
+        }
+        return "~\(totalMinutes)m"
+    }
+
+    var courseCompletionRanking: [(course: GCCourse, completionRate: Double)] {
+        courses.compactMap { course in
+            guard let work = courseWork[course.id], !work.isEmpty else { return nil }
+            let completed = work.filter { submissions[$0.id]?.isCompleted == true }.count
+            return (course: course, completionRate: Double(completed) / Double(work.count))
+        }.sorted { $0.completionRate > $1.completionRate }
     }
 
     private func parseISO(_ string: String?) -> Date? {

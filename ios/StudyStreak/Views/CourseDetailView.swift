@@ -19,6 +19,8 @@ struct CourseDetailView: View {
     @State private var showSubmissionSheet: Bool = false
     @State private var submitWork: GCCourseWork?
     @State private var classroomViewModel = GoogleClassroomViewModel()
+    @State private var classmates: [GCStudent] = []
+    @State private var isLoadingClassmates: Bool = false
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -79,7 +81,7 @@ struct CourseDetailView: View {
     private var segmentCount: Int {
         var count = 4
         if !materials.isEmpty { count += 1 }
-        return count
+        return count + 1
     }
 
     var body: some View {
@@ -309,6 +311,11 @@ struct CourseDetailView: View {
                         withAnimation(.snappy(duration: 0.25)) { selectedSegment = 4 }
                     }
                 }
+                if !isTeacher {
+                    CourseSegmentButton(title: "People", icon: "person.2.fill", isSelected: selectedSegment == 5, color: courseColor) {
+                        withAnimation(.snappy(duration: 0.25)) { selectedSegment = 5 }
+                    }
+                }
                 CourseSegmentButton(title: "Info", icon: "info.circle.fill", isSelected: selectedSegment == 3, color: courseColor) {
                     withAnimation(.snappy(duration: 0.25)) { selectedSegment = 3 }
                 }
@@ -328,6 +335,7 @@ struct CourseDetailView: View {
         case 1: gradesContent
         case 2: announcementsContent
         case 4: materialsContent
+        case 5: classmatesContent
         default: infoContent
         }
     }
@@ -655,6 +663,48 @@ struct CourseDetailView: View {
         }
     }
 
+    // MARK: - Classmates
+
+    @ViewBuilder
+    private var classmatesContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if isLoadingClassmates {
+                VStack(spacing: 16) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("Loading classmates...")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+            } else if classmates.isEmpty {
+                CourseEmptyState(icon: "person.2", title: "No Classmates", subtitle: "Classmate information is not available.")
+            } else {
+                HStack {
+                    Text("\(classmates.count) Classmates")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+
+                ForEach(classmates) { student in
+                    ClassmateRow(student: student, courseColor: courseColor)
+                }
+            }
+        }
+        .task {
+            guard classmates.isEmpty, !isLoadingClassmates else { return }
+            isLoadingClassmates = true
+            defer { isLoadingClassmates = false }
+            do {
+                classmates = try await GoogleClassroomService.shared.fetchClassmates(courseId: course.id)
+            } catch {
+                classmates = []
+            }
+        }
+    }
+
     // MARK: - Info
 
     private var infoContent: some View {
@@ -819,6 +869,7 @@ private struct AssignmentDetailSheet: View {
                     if let desc = work.description, !desc.isEmpty {
                         descriptionSection(desc)
                     }
+                    attachmentsSection
                     detailsSection
                     actionsSection
                 }
@@ -997,6 +1048,88 @@ private struct AssignmentDetailSheet: View {
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
+    }
+
+    @ViewBuilder
+    private var attachmentsSection: some View {
+        if let items = work.materials, !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Attachments", systemImage: "paperclip")
+                    .font(.subheadline.bold())
+
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    if let drive = item.driveFile?.driveFile {
+                        attachmentLink(
+                            title: drive.title ?? "File",
+                            icon: "doc.fill",
+                            url: drive.alternateLink
+                        )
+                    } else if let video = item.youtubeVideo {
+                        attachmentLink(
+                            title: video.title ?? "Video",
+                            icon: "play.rectangle.fill",
+                            url: video.alternateLink
+                        )
+                    } else if let link = item.link {
+                        attachmentLink(
+                            title: link.title ?? link.url ?? "Link",
+                            icon: "link",
+                            url: link.url
+                        )
+                    } else if let form = item.form {
+                        attachmentLink(
+                            title: form.title ?? "Form",
+                            icon: "list.clipboard.fill",
+                            url: form.formUrl
+                        )
+                    }
+                }
+            }
+            .padding(16)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentLink(title: String, icon: String, url: String?) -> some View {
+        if let urlString = url, let linkURL = URL(string: urlString) {
+            Link(destination: linkURL) {
+                HStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.system(size: 13))
+                        .foregroundStyle(courseColor)
+                        .frame(width: 26)
+                    Text(title)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(10)
+                .background(Color(.tertiarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 10))
+            }
+        } else {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13))
+                    .foregroundStyle(courseColor)
+                    .frame(width: 26)
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                Spacer()
+            }
+            .padding(10)
+            .background(Color(.tertiarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 10))
+        }
     }
 
     private var detailsSection: some View {
@@ -1655,6 +1788,45 @@ private struct EnhancedAnnouncementCard: View {
                 Label("Copy Text", systemImage: "doc.on.doc")
             }
         }
+    }
+}
+
+private struct ClassmateRow: View {
+    let student: GCStudent
+    let courseColor: Color
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(courseColor.opacity(0.12))
+                    .frame(width: 42, height: 42)
+                Text(String(student.profile?.name?.givenName?.prefix(1) ?? "?").uppercased())
+                    .font(.subheadline.bold())
+                    .foregroundStyle(courseColor)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(student.profile?.name?.fullName ?? student.profile?.name?.givenName ?? "Unknown")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                if let email = student.profile?.emailAddress {
+                    Text(email)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            Image(systemName: "person.fill")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
     }
 }
 

@@ -279,6 +279,30 @@ class GoogleClassroomService {
         return response.courseWorkMaterial ?? []
     }
 
+    func fetchClassmates(courseId: String) async throws -> [GCStudent] {
+        var allStudents: [GCStudent] = []
+        var pageToken: String? = nil
+
+        repeat {
+            var urlString = "\(classroomBaseURL)/courses/\(courseId)/students?pageSize=30"
+            if let pageToken {
+                urlString += "&pageToken=\(pageToken)"
+            }
+
+            let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+            guard httpResponse.statusCode == 200 else { return [] }
+
+            let studentsResponse = try JSONDecoder().decode(GCStudentsResponse.self, from: data)
+            if let students = studentsResponse.students {
+                allStudents.append(contentsOf: students)
+            }
+            pageToken = studentsResponse.nextPageToken
+        } while pageToken != nil
+
+        let currentUserId = GIDSignIn.sharedInstance.currentUser?.userID
+        return allStudents.filter { $0.userId != currentUserId }
+    }
+
     func fetchUserProfile() async throws -> GCUserProfileResponse {
         let (data, httpResponse) = try await authenticatedRequest(url: "https://classroom.googleapis.com/v1/userProfiles/me")
         guard httpResponse.statusCode == 200 else {

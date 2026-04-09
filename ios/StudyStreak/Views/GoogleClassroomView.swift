@@ -291,16 +291,22 @@ struct GoogleClassroomView: View {
                         case .upcoming:
                             focusNowCard
                             workloadCard
+                            studyTimeEstimateCard
                             todaySummaryCard
                             studentProgressCard
                             weeklyTimeline
                             deadlineBanner
+                            missingWorkSection
                             upcomingSection
+                        case .stream:
+                            streamSection
                         case .courses:
                             coursesGrid
                         case .announcements:
                             announcementsSection
                         case .grades:
+                            gpaCard
+                            courseCompletionRanking
                             gradesSection
                         }
                     }
@@ -348,6 +354,7 @@ struct GoogleClassroomView: View {
     private func studentTabIcon(for tab: GoogleClassroomViewModel.ClassroomTab) -> String {
         switch tab {
         case .upcoming: return "clock.badge.exclamationmark"
+        case .stream: return "bolt.horizontal.fill"
         case .courses: return "building.columns.fill"
         case .announcements: return "megaphone.fill"
         case .grades: return "checkmark.seal.fill"
@@ -1351,6 +1358,266 @@ struct GoogleClassroomView: View {
         }
     }
 
+    // MARK: - Stream
+
+    @ViewBuilder
+    private var streamSection: some View {
+        let stream = viewModel.activityStream
+        if stream.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "bolt.horizontal")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.secondary)
+                Text("No Activity Yet")
+                    .font(.headline)
+                Text("Your course activity will appear here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.horizontal.fill")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                    Text("Recent Activity")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Text("\(stream.count) items")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(stream.prefix(30)) { item in
+                    ActivityStreamCard(item: item)
+                }
+            }
+        }
+    }
+
+    // MARK: - Study Time Estimate
+
+    @ViewBuilder
+    private var studyTimeEstimateCard: some View {
+        let upcoming = viewModel.upcomingAssignments()
+        if !upcoming.isEmpty {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(Color.teal.opacity(0.12))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "hourglass.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.teal)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Study Time")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(viewModel.totalStudyTimeThisWeek)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.teal)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.teal.opacity(0.1))
+                            .clipShape(Capsule())
+                    }
+                    Text("Estimated study time needed this week")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(Color.teal.opacity(0.15), lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    // MARK: - Missing Work Priority
+
+    @ViewBuilder
+    private var missingWorkSection: some View {
+        let missing = viewModel.missingWorkPriority
+        if !missing.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Text("Missing Work")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Text("\(missing.count) item\(missing.count == 1 ? "" : "s")")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+
+                ForEach(missing.prefix(5), id: \.work.id) { item in
+                    MissingWorkCard(
+                        courseName: item.course.name,
+                        work: item.work,
+                        daysOverdue: item.daysOverdue,
+                        estimatedTime: viewModel.estimatedStudyTime(for: item.work)
+                    )
+                }
+
+                if missing.count > 5 {
+                    Text("+ \(missing.count - 5) more missing")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+            }
+        }
+    }
+
+    // MARK: - GPA Card
+
+    @ViewBuilder
+    private var gpaCard: some View {
+        if let gpa = viewModel.estimatedGPA {
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .stroke(Color(.quaternarySystemFill), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: gpa / 4.0)
+                        .stroke(
+                            LinearGradient(
+                                colors: gpa >= 3.5 ? [.green, .mint] : gpa >= 2.5 ? [.orange, .yellow] : [.red, .orange],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.spring(duration: 0.8), value: gpa)
+                    VStack(spacing: 1) {
+                        Text(String(format: "%.2f", gpa))
+                            .font(.title3.bold())
+                        Text("GPA")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 72, height: 72)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Estimated GPA")
+                        .font(.headline)
+                    Text(gpaDescription(gpa))
+                        .font(.caption.bold())
+                        .foregroundStyle(gpa >= 3.5 ? .green : gpa >= 2.5 ? .orange : .red)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((gpa >= 3.5 ? Color.green : gpa >= 2.5 ? Color.orange : Color.red).opacity(0.1))
+                        .clipShape(Capsule())
+                    Text("Based on \(viewModel.courseGradeSummaries.count) course\(viewModel.courseGradeSummaries.count == 1 ? "" : "s") with grades")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [.green.opacity(0.2), .blue.opacity(0.1)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+            )
+        }
+    }
+
+    private func gpaDescription(_ gpa: Double) -> String {
+        if gpa >= 3.7 { return "Dean's List" }
+        if gpa >= 3.5 { return "Honors" }
+        if gpa >= 3.0 { return "Good Standing" }
+        if gpa >= 2.5 { return "Satisfactory" }
+        if gpa >= 2.0 { return "Needs Improvement" }
+        return "Academic Warning"
+    }
+
+    // MARK: - Course Completion Ranking
+
+    @ViewBuilder
+    private var courseCompletionRanking: some View {
+        let rankings = viewModel.courseCompletionRanking
+        if rankings.count > 1 {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "trophy.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                    Text("Completion Ranking")
+                        .font(.subheadline.bold())
+                    Spacer()
+                }
+
+                ForEach(Array(rankings.enumerated()), id: \.element.course.id) { index, item in
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)")
+                            .font(.caption.bold())
+                            .foregroundStyle(index == 0 ? .yellow : .secondary)
+                            .frame(width: 22)
+
+                        Text(item.course.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color(.quaternarySystemFill))
+                                Capsule()
+                                    .fill(item.completionRate >= 0.8 ? Color.green.gradient : item.completionRate >= 0.5 ? Color.orange.gradient : Color.red.gradient)
+                                    .frame(width: max(0, geo.size.width * item.completionRate))
+                            }
+                        }
+                        .frame(width: 60, height: 5)
+
+                        Text("\(Int(item.completionRate * 100))%")
+                            .font(.caption.bold())
+                            .foregroundStyle(item.completionRate >= 0.8 ? .green : item.completionRate >= 0.5 ? .orange : .red)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+            }
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+        }
+    }
+
     @ViewBuilder
     private var announcementsSection: some View {
         let allAnnouncements = viewModel.allAnnouncements
@@ -2313,5 +2580,162 @@ private struct GCCourseGradeRow: View {
         case "C+", "C", "C-": return .orange
         default: return .red
         }
+    }
+}
+
+private struct ActivityStreamCard: View {
+    let item: GCActivityItem
+
+    private var itemColor: Color {
+        switch item.color {
+        case "green": return .green
+        case "purple": return .purple
+        case "orange": return .orange
+        case "red": return .red
+        case "teal": return .teal
+        default: return .blue
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(itemColor.opacity(0.12))
+                    .frame(width: 38, height: 38)
+                Image(systemName: item.icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(itemColor)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(activityLabel)
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(itemColor)
+                        .tracking(0.3)
+                    Text(item.courseName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                if let date = item.date {
+                    Text(date, style: .relative)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                if let link = item.alternateLink, let url = URL(string: link) {
+                    Link(destination: url) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
+    private var activityLabel: String {
+        switch item.type {
+        case .assignment: return "ASSIGNMENT"
+        case .announcement: return "ANNOUNCEMENT"
+        case .material: return "MATERIAL"
+        case .gradeReturned: return "GRADE"
+        }
+    }
+}
+
+private struct MissingWorkCard: View {
+    let courseName: String
+    let work: GCCourseWork
+    let daysOverdue: Int
+    let estimatedTime: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(urgencyColor)
+                .frame(width: 4)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(work.title)
+                    .font(.subheadline.bold())
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    Text(courseName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 3) {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 9))
+                        Text(estimatedTime)
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(.teal)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text("\(daysOverdue)d")
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundStyle(urgencyColor)
+                Text("overdue")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+
+                if let points = work.maxPoints {
+                    Text("\(Int(points)) pts")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(urgencyColor.opacity(0.15), lineWidth: 1)
+                )
+        )
+        .contextMenu {
+            if let link = work.alternateLink, let url = URL(string: link) {
+                Link(destination: url) {
+                    Label("Open in Classroom", systemImage: "safari")
+                }
+            }
+        }
+    }
+
+    private var urgencyColor: Color {
+        if daysOverdue >= 7 { return .red }
+        if daysOverdue >= 3 { return .orange }
+        return .yellow
     }
 }
