@@ -6,6 +6,8 @@ struct BSSchoolPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var searchText: String = ""
     @State private var selectedRegion: String? = nil
+    @State private var customURL: String = ""
+    @State private var showCustomEntry: Bool = false
 
     private var regions: [String] {
         var seen = Set<String>()
@@ -18,6 +20,10 @@ struct BSSchoolPickerSheet: View {
         return result
     }
 
+    private func regionCount(_ region: String) -> Int {
+        institutions.filter { $0.region == region }.count
+    }
+
     private var filtered: [(name: String, url: String, region: String)] {
         var list = institutions
         if let region = selectedRegion {
@@ -26,7 +32,8 @@ struct BSSchoolPickerSheet: View {
         if !searchText.isEmpty {
             list = list.filter {
                 $0.name.localizedStandardContains(searchText) ||
-                $0.url.localizedStandardContains(searchText)
+                $0.url.localizedStandardContains(searchText) ||
+                $0.region.localizedStandardContains(searchText)
             }
         }
         return list
@@ -47,24 +54,75 @@ struct BSSchoolPickerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        regionChip(label: "All", isSelected: selectedRegion == nil) {
-                            selectedRegion = nil
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "building.columns.fill")
+                            .font(.title3)
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(institutions.count) Schools Available")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Search by name, URL, or region")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        ForEach(regions, id: \.self) { region in
-                            regionChip(label: region, isSelected: selectedRegion == region) {
-                                selectedRegion = selectedRegion == region ? nil : region
-                            }
-                        }
+                        Spacer()
                     }
                     .padding(.horizontal)
-                    .padding(.vertical, 10)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            regionChip(label: "All", count: institutions.count, isSelected: selectedRegion == nil) {
+                                withAnimation(.snappy(duration: 0.2)) { selectedRegion = nil }
+                            }
+                            ForEach(regions, id: \.self) { region in
+                                regionChip(label: region, count: regionCount(region), isSelected: selectedRegion == region) {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        selectedRegion = selectedRegion == region ? nil : region
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.bottom, 10)
+                    }
                 }
                 .background(Color(.systemGroupedBackground))
 
                 List {
-                    if groupedByRegion.isEmpty {
+                    if !searchText.isEmpty && filtered.isEmpty {
+                        Section {
+                            VStack(spacing: 16) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.tertiary)
+
+                                VStack(spacing: 6) {
+                                    Text("No results for \"\(searchText)\"")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("Your school might not be listed yet.\nYou can enter its URL manually.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                }
+
+                                Button {
+                                    withAnimation { showCustomEntry = true }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "plus.circle.fill")
+                                        Text("Enter URL Manually")
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                        }
+                    } else if groupedByRegion.isEmpty {
                         ContentUnavailableView {
                             Label("No Schools Found", systemImage: "building.2")
                         } description: {
@@ -72,21 +130,27 @@ struct BSSchoolPickerSheet: View {
                         }
                     } else {
                         ForEach(groupedByRegion, id: \.region) { group in
-                            Section(group.region) {
+                            Section {
                                 ForEach(group.schools, id: \.url) { school in
                                     Button {
                                         onSelect(school)
                                     } label: {
                                         HStack(spacing: 12) {
                                             ZStack {
-                                                RoundedRectangle(cornerRadius: 8)
-                                                    .fill(Color.orange.opacity(0.1))
-                                                    .frame(width: 34, height: 34)
+                                                RoundedRectangle(cornerRadius: 10)
+                                                    .fill(
+                                                        LinearGradient(
+                                                            colors: [.orange.opacity(0.15), .orange.opacity(0.08)],
+                                                            startPoint: .topLeading,
+                                                            endPoint: .bottomTrailing
+                                                        )
+                                                    )
+                                                    .frame(width: 38, height: 38)
                                                 Text(String(school.name.prefix(1)))
-                                                    .font(.caption.bold())
+                                                    .font(.subheadline.bold())
                                                     .foregroundStyle(.orange)
                                             }
-                                            VStack(alignment: .leading, spacing: 2) {
+                                            VStack(alignment: .leading, spacing: 3) {
                                                 Text(school.name)
                                                     .font(.subheadline.weight(.medium))
                                                     .foregroundStyle(.primary)
@@ -96,21 +160,114 @@ struct BSSchoolPickerSheet: View {
                                                     .lineLimit(1)
                                             }
                                             Spacer()
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
+                                            Image(systemName: "arrow.right.circle.fill")
+                                                .font(.body)
+                                                .foregroundStyle(.orange.opacity(0.4))
                                         }
                                     }
                                 }
+                            } header: {
+                                HStack {
+                                    Text(group.region)
+                                    Spacer()
+                                    Text("\(group.schools.count)")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(Color(.tertiarySystemGroupedBackground))
+                                        .clipShape(Capsule())
+                                }
                             }
                         }
+                    }
+
+                    Section {
+                        Button {
+                            withAnimation { showCustomEntry.toggle() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(Color.blue.opacity(0.1))
+                                        .frame(width: 38, height: 38)
+                                    Image(systemName: "globe")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.blue)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Can't find your school?")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text("Enter your Brightspace URL manually")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: showCustomEntry ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+
+                        if showCustomEntry {
+                            VStack(spacing: 12) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "link")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                    TextField("myschool.brightspace.com", text: $customURL)
+                                        .font(.body)
+                                        .textContentType(.URL)
+                                        .keyboardType(.URL)
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                        .submitLabel(.go)
+                                        .onSubmit {
+                                            submitCustomURL()
+                                        }
+                                }
+                                .padding(12)
+                                .background(Color(.tertiarySystemGroupedBackground))
+                                .clipShape(.rect(cornerRadius: 10))
+
+                                Button {
+                                    submitCustomURL()
+                                } label: {
+                                    Text("Connect")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .background(
+                                            customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                            ? Color.gray
+                                            : Color.orange
+                                        )
+                                        .clipShape(.rect(cornerRadius: 12))
+                                }
+                                .disabled(customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lightbulb.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.yellow)
+                                    Text("Find your URL: search \"[school name] Brightspace\" on Google, or check your school's IT page.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    } header: {
+                        Text("Manual Entry")
                     }
                 }
                 .listStyle(.insetGrouped)
             }
             .navigationTitle("Find Your School")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "Search schools...")
+            .searchable(text: $searchText, prompt: "Search by school name or URL...")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -119,15 +276,36 @@ struct BSSchoolPickerSheet: View {
         }
     }
 
-    private func regionChip(label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func submitCustomURL() {
+        let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var cleaned = trimmed
+        if cleaned.hasPrefix("https://") { cleaned = String(cleaned.dropFirst(8)) }
+        if cleaned.hasPrefix("http://") { cleaned = String(cleaned.dropFirst(7)) }
+        while cleaned.hasSuffix("/") { cleaned = String(cleaned.dropLast()) }
+        onSelect((name: cleaned, url: cleaned, region: "Custom"))
+    }
+
+    private func regionChip(label: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? .white : .secondary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(isSelected ? Color.orange : Color(.tertiarySystemGroupedBackground))
-                .clipShape(Capsule())
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                if isSelected {
+                    Text("\(count)")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.9))
+                        .clipShape(Capsule())
+                }
+            }
+            .foregroundStyle(isSelected ? .white : .secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(isSelected ? Color.orange : Color(.tertiarySystemGroupedBackground))
+            .clipShape(Capsule())
         }
         .sensoryFeedback(.selection, trigger: isSelected)
     }

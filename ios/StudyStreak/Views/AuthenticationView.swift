@@ -265,9 +265,9 @@ struct AuthenticationView: View {
 
                     if viewModel.showStudentEmailWarning {
                         ValidationLabel(
-                            icon: "graduationcap.fill",
-                            text: "Use your student or college email (.edu, .ac.uk, etc.)",
-                            style: .warning
+                            icon: "info.circle.fill",
+                            text: "Tip: Use your school email for full access. Personal emails work too.",
+                            style: .info
                         )
                     }
                 }
@@ -555,13 +555,14 @@ struct AuthenticationView: View {
     }
 
     private var studentBadge: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "graduationcap.fill")
                 .font(.system(size: 12))
-            Text("Student or college email required")
+                .foregroundStyle(.orange)
+            Text("Works with school emails, college emails & personal emails")
                 .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
         }
-        .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity)
         .frame(height: 40)
     }
@@ -581,13 +582,14 @@ private struct ValidationLabel: View {
     let style: ValidationStyle
 
     enum ValidationStyle {
-        case error, warning, success
+        case error, warning, success, info
 
         var color: Color {
             switch self {
             case .error: return .red.opacity(0.8)
             case .warning: return .orange
             case .success: return .green
+            case .info: return .blue.opacity(0.7)
             }
         }
     }

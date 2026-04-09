@@ -119,10 +119,6 @@ class AuthenticationService {
         let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
         let resolvedEmail = email ?? existingUser?.email
 
-        if let resolvedEmail, !Self.isStudentEmail(resolvedEmail) {
-            return .failure(.notStudentEmail)
-        }
-
         let user = AppUser(
             id: userId,
             displayName: fullName.isEmpty ? (existingUser?.displayName ?? "Student") : fullName,
@@ -144,7 +140,6 @@ class AuthenticationService {
         let sanitizedEmail = sanitizeEmail(email)
         guard sanitizedEmail.count <= maxEmailLength else { return .failure(.invalidEmail) }
         guard isValidEmail(sanitizedEmail) else { return .failure(.invalidEmail) }
-        guard Self.isStudentEmail(sanitizedEmail) else { return .failure(.notStudentEmail) }
         guard password.count >= 8 else { return .failure(.weakPassword) }
         guard password.count <= maxPasswordLength else { return .failure(.weakPassword) }
 
@@ -222,10 +217,6 @@ class AuthenticationService {
         let photoURL = gidUser.profile?.imageURL(withDimension: 200)?.absoluteString
 
         let resolvedEmail = email ?? keychain.loadCodable(for: userKey, as: AppUser.self)?.email
-
-        if let resolvedEmail, !Self.isStudentEmail(resolvedEmail) {
-            return .failure(.notStudentEmail)
-        }
 
         let existingUser = keychain.loadCodable(for: userKey, as: AppUser.self)
 
@@ -420,6 +411,40 @@ class AuthenticationService {
             ".edu.tr",
             ".edu.tw",
             ".edu.za",
+            ".edu.ar",
+            ".edu.bd",
+            ".edu.bo",
+            ".edu.cl",
+            ".edu.do",
+            ".edu.ec",
+            ".edu.gh",
+            ".edu.gt",
+            ".edu.hn",
+            ".edu.jm",
+            ".edu.jo",
+            ".edu.kh",
+            ".edu.kw",
+            ".edu.lb",
+            ".edu.lk",
+            ".edu.mm",
+            ".edu.mo",
+            ".edu.mt",
+            ".edu.np",
+            ".edu.om",
+            ".edu.pa",
+            ".edu.pe",
+            ".edu.pl",
+            ".edu.pr",
+            ".edu.py",
+            ".edu.qa",
+            ".edu.ru",
+            ".edu.sa",
+            ".edu.sv",
+            ".edu.tt",
+            ".edu.uy",
+            ".edu.ve",
+            ".edu.vn",
+            ".edu.za",
             ".ac.uk",
             ".ac.jp",
             ".ac.kr",
@@ -435,15 +460,132 @@ class AuthenticationService {
             ".ac.ke",
             ".ac.tz",
             ".ac.ug",
+            ".ac.rw",
+            ".ac.cy",
+            ".ac.lk",
+            ".ac.bd",
+            ".ac.pg",
+            ".ac.fj",
+            ".ac.mu",
+            ".ac.mw",
+            ".ac.zw",
             ".uni-",
             ".college",
             ".school",
             ".student.",
             ".stu.",
+            ".ca",
+            ".gc.ca",
+            ".on.ca",
+            ".ab.ca",
+            ".bc.ca",
+            ".qc.ca",
+            ".nl",
+            ".dk",
+            ".se",
+            ".fi",
+            ".no",
+            ".ie",
+            ".ch",
+            ".de",
+            ".fr",
+            ".it",
+            ".es",
+            ".pt",
+            ".be",
+            ".at",
+            ".cz",
+            ".hu",
+            ".pl",
+            ".ro",
+            ".bg",
+            ".hr",
+            ".sk",
+            ".si",
+            ".lt",
+            ".lv",
+            ".ee",
         ]
+
+        let knownCollegeDomains = [
+            "brightspace.com",
+            "d2l.com",
+            "desire2learn.com",
+            "instructure.com",
+            "blackboard.com",
+            "canvas.com",
+            "moodle.org",
+            "uwaterloo.ca",
+            "utoronto.ca",
+            "mcmaster.ca",
+            "uoguelph.ca",
+            "yorku.ca",
+            "uwo.ca",
+            "wlu.ca",
+            "brocku.ca",
+            "torontomu.ca",
+            "carleton.ca",
+            "uottawa.ca",
+            "ontariotechu.ca",
+            "queensu.ca",
+            "laurentian.ca",
+            "ualberta.ca",
+            "ucalgary.ca",
+            "usask.ca",
+            "umanitoba.ca",
+            "ubc.ca",
+            "sfu.ca",
+            "uvic.ca",
+            "unb.ca",
+            "mcgill.ca",
+            "concordia.ca",
+            "dal.ca",
+            "mun.ca",
+            "uregina.ca",
+            "tru.ca",
+            "conestogac.on.ca",
+            "algonquincollege.com",
+            "humber.ca",
+            "senecacollege.ca",
+            "georgebrown.ca",
+            "sheridancollege.ca",
+            "mohawkcollege.ca",
+            "fanshawec.ca",
+            "durhamcollege.ca",
+            "centennialcollege.ca",
+            "niagaracollege.ca",
+            "bcit.ca",
+            "sait.ca",
+            "nait.ca",
+            "stonybrook.edu",
+            "asu.edu",
+            "purdue.edu",
+            "umn.edu",
+            "byu.edu",
+            "usf.edu",
+            "ucf.edu",
+            "buffalo.edu",
+            "gre.ac.uk",
+            "leeds.ac.uk",
+            "strath.ac.uk",
+            "dcu.ie",
+            "ul.ie",
+            "griffith.edu.au",
+            "deakin.edu.au",
+            "tudelft.nl",
+            "smu.edu.sg",
+            "ku.dk",
+        ]
+
         guard let atIndex = lowered.lastIndex(of: "@") else { return false }
-        let domain = String(lowered[atIndex...])
-        return studentDomains.contains { domain.contains($0) }
+        let domain = String(lowered[lowered.index(after: atIndex)...])
+        let domainWithAt = String(lowered[atIndex...])
+
+        if knownCollegeDomains.contains(where: { domain.hasSuffix($0) || domain == $0 }) {
+            return true
+        }
+
+        return studentDomains.contains { domainWithAt.contains($0) }
     }
 
     private func timingSafeCompare(_ a: String, _ b: String) -> Bool {
