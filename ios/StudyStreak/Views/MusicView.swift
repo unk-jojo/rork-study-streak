@@ -1500,10 +1500,10 @@ struct MusicView: View {
                     subtitle: viewModel.currentArtistName,
                     artworkURL: viewModel.currentArtworkURL,
                     isPlaying: viewModel.isPlayingMusic,
-                    isSpotifyPreview: viewModel.spotifyPreviewPlayer.currentTrackID != nil,
-                    hasSpotifyQueue: !viewModel.spotifyQueue.isEmpty,
+                    isSpotifyPreview: viewModel.spotifyPreviewPlayer.currentTrackID != nil && !viewModel.isUsingSpotifyConnect,
+                    hasSpotifyQueue: !viewModel.spotifyQueue.isEmpty || viewModel.isUsingSpotifyConnect,
                     isLoading: false,
-                    progress: viewModel.isAppleMusicSource ? viewModel.musicService.playbackProgress : (viewModel.spotifyPreviewPlayer.currentTrackID != nil ? viewModel.spotifyPreviewPlayer.playbackProgress : nil),
+                    progress: viewModel.currentProgress,
                     sleepTimerActive: viewModel.isSleepTimerActive,
                     sleepTimerText: viewModel.formattedSleepTimer,
                     onPlayPause: { viewModel.togglePlayPause() },
@@ -2502,28 +2502,26 @@ private struct NowPlayingSheet: View {
     }
 
     private var isSpotifyPreviewActive: Bool {
-        viewModel.spotifyPreviewPlayer.hasTrack
+        viewModel.spotifyPreviewPlayer.hasTrack && !viewModel.isUsingSpotifyConnect
+    }
+
+    private var isSpotifyConnectActive: Bool {
+        viewModel.isUsingSpotifyConnect
     }
 
     private var progressSection: some View {
         VStack(spacing: 6) {
             Slider(
                 value: Binding(
-                    get: {
-                        isSpotifyPreviewActive
-                            ? viewModel.spotifyPreviewPlayer.playbackProgress
-                            : viewModel.musicService.playbackProgress
-                    },
+                    get: { viewModel.currentProgress },
                     set: { viewModel.seekTo($0) }
                 ),
                 in: 0...1
             )
-            .tint(isSpotifyPreviewActive ? .green : .pink)
+            .tint(isSpotifyPreviewActive || isSpotifyConnectActive ? .green : .pink)
 
             HStack {
-                Text(isSpotifyPreviewActive
-                     ? viewModel.spotifyPreviewPlayer.formattedCurrentTime
-                     : viewModel.formattedCurrentTime)
+                Text(viewModel.formattedCurrentTime)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -2535,10 +2533,16 @@ private struct NowPlayingSheet: View {
                         .padding(.vertical, 2)
                         .background(.green.opacity(0.12))
                         .clipShape(Capsule())
+                } else if isSpotifyConnectActive {
+                    Text("Spotify Connect")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.green.opacity(0.12))
+                        .clipShape(Capsule())
                 }
-                Text(isSpotifyPreviewActive
-                     ? viewModel.spotifyPreviewPlayer.formattedDuration
-                     : viewModel.formattedTotalDuration)
+                Text(viewModel.formattedTotalDuration)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }

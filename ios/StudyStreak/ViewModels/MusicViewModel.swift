@@ -71,6 +71,11 @@ class MusicViewModel {
 
     var spotifyAlbumTracks: [SpotifyTrackResult] = []
     var isLoadingSpotifyAlbumTracks: Bool = false
+    var isUsingSpotifyConnect: Bool = false
+    var spotifyConnectTrackTitle: String = ""
+    var spotifyConnectTrackArtist: String = ""
+    var spotifyConnectTrackArtwork: String?
+    var spotifyConnectTrackAlbum: String = ""
 
     var sleepTimerMinutes: Int? = nil
     var sleepTimerRemaining: TimeInterval = 0
@@ -111,7 +116,11 @@ class MusicViewModel {
     static let sleepTimerOptions: [Int] = [5, 10, 15, 30, 45, 60]
 
     var isAppleMusicSource: Bool {
-        !spotifyPreviewPlayer.hasTrack && isPlayingMusic
+        !spotifyPreviewPlayer.hasTrack && !isUsingSpotifyConnect && isPlayingMusic
+    }
+
+    var isSpotifyConnectSource: Bool {
+        isUsingSpotifyConnect && isPlayingMusic
     }
 
     var filteredPlaylists: [StudyPlaylist] {
@@ -155,11 +164,33 @@ class MusicViewModel {
     }
 
     var formattedCurrentTime: String {
-        formatTime(musicService.currentPlaybackTime)
+        if isUsingSpotifyConnect {
+            return formatTime(musicService.spotifyConnectCurrentTime)
+        }
+        if spotifyPreviewPlayer.hasTrack {
+            return spotifyPreviewPlayer.formattedCurrentTime
+        }
+        return formatTime(musicService.currentPlaybackTime)
     }
 
     var formattedTotalDuration: String {
-        formatTime(musicService.currentTrackDuration)
+        if isUsingSpotifyConnect {
+            return formatTime(musicService.spotifyConnectDuration)
+        }
+        if spotifyPreviewPlayer.hasTrack {
+            return spotifyPreviewPlayer.formattedDuration
+        }
+        return formatTime(musicService.currentTrackDuration)
+    }
+
+    var currentProgress: Double {
+        if isUsingSpotifyConnect {
+            return musicService.spotifyConnectProgress
+        }
+        if spotifyPreviewPlayer.hasTrack {
+            return spotifyPreviewPlayer.playbackProgress
+        }
+        return musicService.playbackProgress
     }
 
     init() {
@@ -482,7 +513,12 @@ class MusicViewModel {
     }
 
     func playSpotifyTrack(_ track: SpotifyTrackResult) {
-        if spotifyPreviewPlayer.currentTrackID == track.id {
+        if isUsingSpotifyConnect && musicService.spotifyConnectIsPlaying && currentTrackTitle == track.title {
+            Task { await toggleSpotifyConnectPlayPause() }
+            return
+        }
+
+        if !isUsingSpotifyConnect && spotifyPreviewPlayer.currentTrackID == track.id {
             spotifyPreviewPlayer.togglePlayPause()
             isPlayingMusic = spotifyPreviewPlayer.isPlaying
             return
@@ -500,7 +536,12 @@ class MusicViewModel {
         currentArtworkURL = track.artworkURL
         currentAlbumName = track.albumName
 
-        if let previewURL = track.previewURL, !previewURL.isEmpty {
+        if spotifyAuth.isAuthenticated {
+            Task {
+                await playViaSpotifyConnect(track)
+            }
+        } else if let previewURL = track.previewURL, !previewURL.isEmpty {
+            stopSpotifyConnect()
             isPlayingMusic = true
             spotifyPreviewPlayer.play(
                 trackID: track.id,
@@ -517,13 +558,95 @@ class MusicViewModel {
         }
     }
 
+    private func playViaSpotifyConnect(_ track: SpotifyTrackResult) async {
+        spotifyPreviewPlayer.stop()
+        isPlayingMusic = true
+        isUsingSpotifyConnect = true
+
+        let success = await musicService.playSpotifyViaConnect(uri: track.spotifyURI)
+        if success {
+            spotifyConnectTrackTitle = track.title
+            spotifyConnectTrackArtist = track.artist
+            spotifyConnectTrackArtwork = track.artworkURL
+            spotifyConnectTrackAlbum = track.albumName
+            try? await Task.sleep(for: .milliseconds(500))
+            await musicService.fetchCurrentSpotifyPlayback()
+        } else {
+            isUsingSpotifyConnect = false
+            if let previewURL = track.previewURL, !previewURL.isEmpty {
+                spotifyPreviewPlayer.play(
+                    trackID: track.id,
+                    previewURL: previewURL,
+                    title: track.title,
+                    artist: track.artist,
+                    artworkURL: track.artworkURL,
+                    album: track.albumName
+                )
+            } else {
+                await fetchAndPlaySpotifyPreview(track)
+            }
+        }
+    }
+
+    private func toggleSpotifyConnectPlayPause() async {
+        if musicService.spotifyConnectIsPlaying {
+            let success = await musicService.pauseSpotifyConnect()
+            if success { isPlayingMusic = false }
+        } else {
+            let success = await musicService.resumeSpotifyConnect()
+            if success { isPlayingMusic = true }
+        }
+    }
+
     func playSpotifyTrackFromQueue(_ track: SpotifyTrackResult, queue: [SpotifyTrackResult]) {
         spotifyQueue = queue
         spotifyQueueIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
         playSpotifyTrack(track)
     }
 
+    func playSpotifyPlaylistViaConnect(_ playlist: SpotifyPlaylistResult) {
+        guard spotifyAuth.isAuthenticated else {
+            openSpotifyPlaylist(playlist)
+            return
+        }
+
+        playbackError = nil
+        let player = ApplicationMusicPlayer.shared
+        player.pause()
+        player.queue.entries = []
+        musicService.stopProgressTracking()
+        musicService.appleMusicPlaybackStatus = .stopped
+        spotifyPreviewPlayer.stop()
+
+        currentTrackTitle = playlist.name
+        currentArtistName = playlist.ownerName
+        currentArtworkURL = playlist.imageURL
+        currentAlbumName = ""
+        isPlayingMusic = true
+        isUsingSpotifyConnect = true
+
+        Task {
+            let playlistURI = "spotify:playlist:\(playlist.id)"
+            let success = await musicService.playSpotifyPlaylistViaConnect(playlistURI: playlistURI)
+            if success {
+                try? await Task.sleep(for: .milliseconds(800))
+                await syncSpotifyConnectState()
+            } else {
+                isUsingSpotifyConnect = false
+                isPlayingMusic = false
+                showError(musicService.lastSpotifyError ?? "Could not start playback. Open Spotify on a device first.")
+            }
+        }
+    }
+
     func skipSpotifyForward() {
+        if isUsingSpotifyConnect {
+            Task {
+                let success = await musicService.skipNextSpotifyConnect()
+                if success { await syncSpotifyConnectState() }
+            }
+            return
+        }
         guard !spotifyQueue.isEmpty else { return }
         let nextIndex = spotifyQueueIndex + 1
         guard nextIndex < spotifyQueue.count else {
@@ -537,6 +660,13 @@ class MusicViewModel {
     }
 
     func skipSpotifyBackward() {
+        if isUsingSpotifyConnect {
+            Task {
+                let success = await musicService.skipPrevSpotifyConnect()
+                if success { await syncSpotifyConnectState() }
+            }
+            return
+        }
         guard !spotifyQueue.isEmpty else { return }
         if spotifyPreviewPlayer.currentTime > 3 {
             spotifyPreviewPlayer.seekTo(progress: 0)
@@ -566,6 +696,11 @@ class MusicViewModel {
         currentArtistName = track.artist
         currentArtworkURL = track.artworkURL
         currentAlbumName = track.albumName
+
+        if isUsingSpotifyConnect || spotifyAuth.isAuthenticated {
+            Task { await playViaSpotifyConnect(track) }
+            return
+        }
 
         if let previewURL = track.previewURL, !previewURL.isEmpty {
             isPlayingMusic = true
@@ -653,6 +788,11 @@ class MusicViewModel {
     }
 
     func togglePlayPause() {
+        if isUsingSpotifyConnect {
+            Task { await toggleSpotifyConnectPlayPause() }
+            return
+        }
+
         if spotifyPreviewPlayer.isPlaying || spotifyPreviewPlayer.isPaused {
             spotifyPreviewPlayer.togglePlayPause()
             isPlayingMusic = spotifyPreviewPlayer.isPlaying
@@ -681,6 +821,10 @@ class MusicViewModel {
     }
 
     func stopPlayback() {
+        if isUsingSpotifyConnect {
+            Task { _ = await musicService.pauseSpotifyConnect() }
+        }
+        stopSpotifyConnect()
         spotifyPreviewPlayer.stop()
         spotifyQueue = []
         spotifyQueueIndex = -1
@@ -695,7 +839,50 @@ class MusicViewModel {
         currentAlbumName = ""
     }
 
+    private func stopSpotifyConnect() {
+        isUsingSpotifyConnect = false
+        musicService.stopSpotifyConnect()
+        spotifyConnectTrackTitle = ""
+        spotifyConnectTrackArtist = ""
+        spotifyConnectTrackArtwork = nil
+        spotifyConnectTrackAlbum = ""
+    }
+
+    private func syncSpotifyConnectState() async {
+        await musicService.fetchCurrentSpotifyPlayback()
+        if let item = await fetchConnectNowPlaying() {
+            currentTrackTitle = item.name ?? currentTrackTitle
+            currentArtistName = item.artists?.map(\.name).joined(separator: ", ") ?? currentArtistName
+            if let artwork = item.album?.images.first?.url {
+                currentArtworkURL = artwork
+            }
+            currentAlbumName = item.album?.name ?? currentAlbumName
+        }
+        isPlayingMusic = musicService.spotifyConnectIsPlaying
+    }
+
+    private func fetchConnectNowPlaying() async -> SpotifyPlaybackItem? {
+        guard let token = await spotifyAuth.getValidToken() else { return nil }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/currently-playing") else { return nil }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else { return nil }
+            let decoded = try JSONDecoder().decode(SpotifyCurrentlyPlayingResponse.self, from: data)
+            return decoded.item
+        } catch {
+            return nil
+        }
+    }
+
     func skipForward() {
+        if isUsingSpotifyConnect {
+            skipSpotifyForward()
+            return
+        }
         if spotifyPreviewPlayer.hasTrack || !spotifyQueue.isEmpty {
             skipSpotifyForward()
             return
@@ -708,6 +895,10 @@ class MusicViewModel {
     }
 
     func skipBackward() {
+        if isUsingSpotifyConnect {
+            skipSpotifyBackward()
+            return
+        }
         if spotifyPreviewPlayer.hasTrack || !spotifyQueue.isEmpty {
             skipSpotifyBackward()
             return
@@ -725,6 +916,13 @@ class MusicViewModel {
     }
 
     func seekTo(_ progress: Double) {
+        if isUsingSpotifyConnect {
+            let positionMs = Int(progress * musicService.spotifyConnectDuration * 1000)
+            Task { await musicService.seekSpotifyConnect(positionMs: positionMs) }
+            musicService.spotifyConnectCurrentTime = progress * musicService.spotifyConnectDuration
+            musicService.spotifyConnectProgress = progress
+            return
+        }
         if spotifyPreviewPlayer.hasTrack {
             spotifyPreviewPlayer.seekTo(progress: progress)
         } else {
@@ -886,6 +1084,10 @@ class MusicViewModel {
     }
 
     private func stopSpotifyAndPrepareAppleMusic() {
+        if isUsingSpotifyConnect {
+            Task { _ = await musicService.pauseSpotifyConnect() }
+        }
+        stopSpotifyConnect()
         spotifyPreviewPlayer.stop()
         spotifyQueue = []
         spotifyQueueIndex = -1

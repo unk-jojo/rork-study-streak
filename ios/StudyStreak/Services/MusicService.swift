@@ -1132,6 +1132,258 @@ class MusicService {
         SpotifyAuthService.shared.isAuthenticated
     }
 
+    var isSpotifyConnectActive: Bool = false
+    var spotifyConnectDeviceID: String?
+    var spotifyConnectProgress: Double = 0
+    var spotifyConnectCurrentTime: TimeInterval = 0
+    var spotifyConnectDuration: TimeInterval = 0
+    var spotifyConnectIsPlaying: Bool = false
+    private var connectProgressTimer: Timer?
+
+    func fetchSpotifyDevices() async -> [SpotifyDevice] {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return [] }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/devices") else { return [] }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 { return [] }
+            let decoded = try JSONDecoder().decode(SpotifyDevicesResponse.self, from: data)
+            return decoded.devices
+        } catch {
+            return []
+        }
+    }
+
+    func playSpotifyViaConnect(uri: String, contextURI: String? = nil, position: Int? = nil) async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+
+        var urlString = "https://api.spotify.com/v1/me/player/play"
+        if let deviceID = spotifyConnectDeviceID {
+            urlString += "?device_id=\(deviceID)"
+        }
+        guard let url = URL(string: urlString) else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        var body: [String: Any] = [:]
+        if let contextURI {
+            body["context_uri"] = contextURI
+            if uri.contains(":track:") {
+                body["offset"] = ["uri": uri]
+            }
+        } else {
+            body["uris"] = [uri]
+        }
+        if let position {
+            body["position_ms"] = position
+        }
+
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                    isSpotifyConnectActive = true
+                    spotifyConnectIsPlaying = true
+                    startConnectProgressTracking()
+                    return true
+                } else if httpResponse.statusCode == 404 {
+                    let devices = await fetchSpotifyDevices()
+                    if let activeDevice = devices.first(where: { $0.is_active }) ?? devices.first {
+                        spotifyConnectDeviceID = activeDevice.id
+                        return await playSpotifyViaConnect(uri: uri, contextURI: contextURI, position: position)
+                    }
+                    lastSpotifyError = "No active Spotify device found. Open Spotify on any device first."
+                    return false
+                } else if httpResponse.statusCode == 403 {
+                    _ = checkSpotifyAPIError(data)
+                    return false
+                } else {
+                    _ = checkSpotifyAPIError(data)
+                    return false
+                }
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    func playSpotifyPlaylistViaConnect(playlistURI: String) async -> Bool {
+        return await playSpotifyViaConnect(uri: "", contextURI: playlistURI)
+    }
+
+    func pauseSpotifyConnect() async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/pause") else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                spotifyConnectIsPlaying = false
+                stopConnectProgressTracking()
+                return true
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    func resumeSpotifyConnect() async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/play") else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                spotifyConnectIsPlaying = true
+                startConnectProgressTracking()
+                return true
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    func skipNextSpotifyConnect() async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/next") else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                try? await Task.sleep(for: .milliseconds(300))
+                await fetchCurrentSpotifyPlayback()
+                return true
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    func skipPrevSpotifyConnect() async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/previous") else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                try? await Task.sleep(for: .milliseconds(300))
+                await fetchCurrentSpotifyPlayback()
+                return true
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    func seekSpotifyConnect(positionMs: Int) async {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player/seek?position_ms=\(positionMs)") else { return }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
+    func fetchCurrentSpotifyPlayback() async {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return }
+        guard let url = URL(string: "https://api.spotify.com/v1/me/player") else { return }
+
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+                if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 204 {
+                    isSpotifyConnectActive = false
+                    spotifyConnectIsPlaying = false
+                    stopConnectProgressTracking()
+                }
+                return
+            }
+            let decoded = try JSONDecoder().decode(SpotifyPlaybackState.self, from: data)
+            spotifyConnectIsPlaying = decoded.is_playing
+            let progressMs = Double(decoded.progress_ms ?? 0)
+            let durationMs = Double(decoded.item?.duration_ms ?? 0)
+            spotifyConnectCurrentTime = progressMs / 1000.0
+            spotifyConnectDuration = durationMs / 1000.0
+            if durationMs > 0 {
+                spotifyConnectProgress = progressMs / durationMs
+            }
+            if let device = decoded.device {
+                spotifyConnectDeviceID = device.id
+            }
+        } catch {}
+    }
+
+    func startConnectProgressTracking() {
+        stopConnectProgressTracking()
+        connectProgressTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.spotifyConnectIsPlaying else { return }
+                self.spotifyConnectCurrentTime += 1.0
+                if self.spotifyConnectDuration > 0 {
+                    self.spotifyConnectProgress = self.spotifyConnectCurrentTime / self.spotifyConnectDuration
+                    if self.spotifyConnectCurrentTime >= self.spotifyConnectDuration {
+                        await self.fetchCurrentSpotifyPlayback()
+                    }
+                }
+            }
+        }
+        Task {
+            await fetchCurrentSpotifyPlayback()
+        }
+    }
+
+    func stopConnectProgressTracking() {
+        connectProgressTimer?.invalidate()
+        connectProgressTimer = nil
+    }
+
+    func stopSpotifyConnect() {
+        isSpotifyConnectActive = false
+        spotifyConnectIsPlaying = false
+        spotifyConnectProgress = 0
+        spotifyConnectCurrentTime = 0
+        spotifyConnectDuration = 0
+        stopConnectProgressTracking()
+    }
+
     func playCatalogSong(id: String) async {
         configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
@@ -1628,4 +1880,49 @@ nonisolated struct SpotifyCategoryResult: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let iconURL: String?
+}
+
+nonisolated struct SpotifyDevicesResponse: Codable, Sendable {
+    let devices: [SpotifyDevice]
+}
+
+nonisolated struct SpotifyDevice: Codable, Sendable, Identifiable {
+    let id: String?
+    let is_active: Bool
+    let is_private_session: Bool?
+    let is_restricted: Bool?
+    let name: String
+    let type: String
+    let volume_percent: Int?
+}
+
+nonisolated struct SpotifyPlaybackState: Codable, Sendable {
+    let device: SpotifyPlaybackDevice?
+    let progress_ms: Int?
+    let is_playing: Bool
+    let item: SpotifyPlaybackItem?
+    let currently_playing_type: String?
+}
+
+nonisolated struct SpotifyPlaybackDevice: Codable, Sendable {
+    let id: String?
+    let name: String?
+    let type: String?
+    let volume_percent: Int?
+}
+
+nonisolated struct SpotifyPlaybackItem: Codable, Sendable {
+    let id: String?
+    let name: String?
+    let duration_ms: Int?
+    let artists: [SpotifyArtist]?
+    let album: SpotifyAlbum?
+    let uri: String?
+    let external_urls: SpotifyExternalURLs?
+}
+
+nonisolated struct SpotifyCurrentlyPlayingResponse: Codable, Sendable {
+    let is_playing: Bool
+    let item: SpotifyPlaybackItem?
+    let progress_ms: Int?
 }

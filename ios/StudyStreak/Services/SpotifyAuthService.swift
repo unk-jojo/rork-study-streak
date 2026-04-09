@@ -32,7 +32,11 @@ class SpotifyAuthService {
         "playlist-read-collaborative",
         "user-library-read",
         "user-read-recently-played",
-        "user-top-read"
+        "user-top-read",
+        "streaming",
+        "user-modify-playback-state",
+        "user-read-playback-state",
+        "user-read-currently-playing"
     ].joined(separator: " ")
 
     init() {
