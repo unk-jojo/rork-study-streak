@@ -10,17 +10,18 @@ struct CommunityChannelView: View {
     @State private var editingMessage: CommunityMessage?
     @State private var showMemberSheet: Bool = false
     @State private var showPinnedSheet: Bool = false
+    @State private var channelId: UUID = UUID()
     @FocusState private var isInputFocused: Bool
 
     private let quickMessages = ["👋 Hey!", "📚 Studying now", "💪 Let's go!", "🤔 Need help", "☕ Break time", "🎯 On track!", "✅ Done!", "🙏 Thanks!"]
     private let reactionEmojis = ["👍", "🔥", "❤️", "😂", "🎉", "💯", "🧠", "👏"]
 
     private var currentChannel: CommunityChannel {
-        viewModel.channels.first(where: { $0.id == channel.id }) ?? channel
+        viewModel.channels.first(where: { $0.id == channelId }) ?? channel
     }
 
     private var accentColor: Color {
-        Color.fromName(channel.colorName)
+        Color.fromName(currentChannel.colorName)
     }
 
     private var pinnedMessages: [CommunityMessage] {
@@ -60,7 +61,7 @@ struct CommunityChannelView: View {
             chatInputBar
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle(channel.name)
+        .navigationTitle(currentChannel.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -74,7 +75,7 @@ struct CommunityChannelView: View {
 
                     Menu {
                         Button {
-                            viewModel.togglePin(channelId: channel.id)
+                            viewModel.togglePin(channelId: channelId)
                         } label: {
                             Label(
                                 currentChannel.isPinned ? "Unpin Channel" : "Pin Channel",
@@ -110,7 +111,8 @@ struct CommunityChannelView: View {
             pinnedMessagesSheet
         }
         .onAppear {
-            viewModel.markAsRead(channelId: channel.id)
+            channelId = channel.id
+            viewModel.markAsRead(channelId: channelId)
         }
     }
 
@@ -131,7 +133,7 @@ struct CommunityChannelView: View {
                         reactionEmojis: reactionEmojis,
                         showSenderInfo: showSender,
                         onReact: { emoji in
-                            viewModel.toggleReaction(channelId: channel.id, messageId: message.id, emoji: emoji)
+                            viewModel.toggleReaction(channelId: channelId, messageId: message.id, emoji: emoji)
                         },
                         onReply: {
                             withAnimation(.spring(duration: 0.25)) {
@@ -141,7 +143,7 @@ struct CommunityChannelView: View {
                         },
                         onDelete: message.isCurrentUser ? {
                             withAnimation(.spring(duration: 0.25)) {
-                                viewModel.deleteMessage(channelId: channel.id, messageId: message.id)
+                                viewModel.deleteMessage(channelId: channelId, messageId: message.id)
                             }
                         } : nil,
                         onEdit: message.isCurrentUser ? {
@@ -150,7 +152,7 @@ struct CommunityChannelView: View {
                             isInputFocused = true
                         } : nil,
                         onPin: {
-                            viewModel.toggleMessagePin(channelId: channel.id, messageId: message.id)
+                            viewModel.toggleMessagePin(channelId: channelId, messageId: message.id)
                         }
                     )
                     .id(message.id.uuidString)
@@ -211,14 +213,14 @@ struct CommunityChannelView: View {
 
     private var channelInfoBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: channel.icon)
+            Image(systemName: currentChannel.icon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(width: 28, height: 28)
                 .background(accentColor.gradient)
                 .clipShape(.rect(cornerRadius: 7))
 
-            Text(channel.description)
+            Text(currentChannel.description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -229,7 +231,7 @@ struct CommunityChannelView: View {
                 Circle()
                     .fill(.green)
                     .frame(width: 5, height: 5)
-                Text("\(channel.memberCount)")
+                Text("\(currentChannel.memberCount)")
                     .font(.caption2.bold())
             }
             .foregroundStyle(.secondary)
@@ -311,7 +313,7 @@ struct CommunityChannelView: View {
             HStack(spacing: 6) {
                 ForEach(quickMessages, id: \.self) { msg in
                     Button {
-                        viewModel.sendMessage(to: channel.id, text: msg, replyTo: replyingTo)
+                        viewModel.sendMessage(to: channelId, text: msg, replyTo: replyingTo)
                         replyingTo = nil
                         simulateTyping()
                     } label: {
@@ -402,7 +404,7 @@ struct CommunityChannelView: View {
 
     private var chatInputBar: some View {
         HStack(spacing: 8) {
-            TextField("Message #\(channel.name)...", text: $messageText, axis: .vertical)
+            TextField("Message #\(currentChannel.name)...", text: $messageText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
                 .lineLimit(1...5)
@@ -417,10 +419,10 @@ struct CommunityChannelView: View {
                 guard !trimmed.isEmpty else { return }
 
                 if let editing = editingMessage {
-                    viewModel.editMessage(channelId: channel.id, messageId: editing.id, newText: trimmed)
+                    viewModel.editMessage(channelId: channelId, messageId: editing.id, newText: trimmed)
                     editingMessage = nil
                 } else {
-                    viewModel.sendMessage(to: channel.id, text: trimmed, replyTo: replyingTo)
+                    viewModel.sendMessage(to: channelId, text: trimmed, replyTo: replyingTo)
                     replyingTo = nil
                     simulateTyping()
                 }

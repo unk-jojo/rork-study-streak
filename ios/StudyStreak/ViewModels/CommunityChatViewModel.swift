@@ -59,7 +59,25 @@ class CommunityChatViewModel {
     }
 
     func sendMessage(to channelId: UUID, text: String, replyTo: CommunityMessage? = nil) {
-        guard let index = channels.firstIndex(where: { $0.id == channelId }) else { return }
+        guard let index = channels.firstIndex(where: { $0.id == channelId }) else {
+            if let index = channels.indices.first {
+                let message = CommunityMessage(
+                    senderName: "You",
+                    senderEmoji: "🎓",
+                    senderBadge: "⚡",
+                    text: text,
+                    isCurrentUser: true,
+                    replyToId: replyTo?.id,
+                    replyToName: replyTo?.senderName,
+                    replyToText: replyTo?.text
+                )
+                channels[index].messages.append(message)
+                channels[index].lastMessagePreview = text
+                channels[index].lastMessageTime = Date()
+                saveChannels()
+            }
+            return
+        }
         let message = CommunityMessage(
             senderName: "You",
             senderEmoji: "🎓",
@@ -130,7 +148,14 @@ class CommunityChatViewModel {
     }
 
     func createPost(channelId: UUID, text: String, messageType: CommunityMessage.MessageType = .text) {
-        guard let index = channels.firstIndex(where: { $0.id == channelId }) else { return }
+        let targetIndex: Int
+        if let index = channels.firstIndex(where: { $0.id == channelId }) {
+            targetIndex = index
+        } else if let first = channels.indices.first {
+            targetIndex = first
+        } else {
+            return
+        }
         let message = CommunityMessage(
             senderName: "You",
             senderEmoji: "🎓",
@@ -139,11 +164,11 @@ class CommunityChatViewModel {
             isCurrentUser: true,
             messageType: messageType
         )
-        channels[index].messages.append(message)
-        channels[index].lastMessagePreview = text
-        channels[index].lastMessageTime = Date()
+        channels[targetIndex].messages.append(message)
+        channels[targetIndex].lastMessagePreview = text
+        channels[targetIndex].lastMessageTime = Date()
         saveChannels()
-        simulateReply(channelId: channelId)
+        simulateReply(channelId: channels[targetIndex].id)
     }
 
     func toggleMessagePin(channelId: UUID, messageId: UUID) {

@@ -471,12 +471,17 @@ private struct CreatePostSheet: View {
                 }
             }
             .onAppear {
-                selectedChannelId = viewModel.channels.first?.id
-                isTextFocused = true
+                if selectedChannelId == nil {
+                    selectedChannelId = viewModel.channels.first?.id
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    isTextFocused = true
+                }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
     }
 }
 
