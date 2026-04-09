@@ -1,10 +1,13 @@
 import SwiftUI
+import Charts
 
 struct BrightspaceView: View {
     @State private var viewModel = BrightspaceViewModel()
     @State private var showCourseDetail: BSMyEnrollment?
     @State private var showSuggestions: Bool = false
     @State private var urlValidationState: URLValidation = .empty
+    @State private var showGPASheet: Bool = false
+    @State private var animateDashboard: Bool = false
 
     private enum URLValidation {
         case empty, typing, valid, invalid
@@ -1007,18 +1010,19 @@ struct BrightspaceView: View {
     @ViewBuilder
     private var dashboardSection: some View {
         VStack(spacing: 14) {
-            if !viewModel.activeCourses.isEmpty {
-                workloadCard
-            }
-
             if let focus = viewModel.focusNowItem {
                 focusNowCard(folder: focus.folder, courseName: focus.courseName, reason: focus.reason, urgencyLevel: focus.urgencyLevel)
+                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
             } else if let next = viewModel.nextDeadline {
                 nextDeadlineBanner(folder: next.folder, courseName: next.courseName, timeRemaining: next.timeRemaining)
             }
 
-            if let semGPA = viewModel.estimatedSemesterGPA {
-                semesterGPACard(gpa: semGPA)
+            if !viewModel.activeCourses.isEmpty {
+                quickActionsRow
+            }
+
+            if !viewModel.activeCourses.isEmpty {
+                workloadCard
             }
 
             weeklyTimeline
@@ -1033,13 +1037,13 @@ struct BrightspaceView: View {
                 todayScheduleSection(todayEvents)
             }
 
+            if let gpa = viewModel.overallGPA {
+                gradeSnapshotCard(gpa)
+            }
+
             let upcoming = viewModel.upcomingAssignments()
             if !upcoming.isEmpty {
                 comingUpSection(upcoming)
-            }
-
-            if let gpa = viewModel.overallGPA {
-                gradeOverviewCard(gpa)
             }
 
             let recentNews = viewModel.sortedNewsItems
@@ -1057,6 +1061,91 @@ struct BrightspaceView: View {
 
             studyInsightsCard
         }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.4).delay(0.1)) { animateDashboard = true }
+        }
+    }
+
+    // MARK: - Quick Actions Row
+
+    private var quickActionsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                quickActionButton(
+                    icon: "calculator",
+                    label: "GPA Calc",
+                    color: .indigo
+                ) {
+                    showGPASheet = true
+                }
+
+                if viewModel.totalOverdueCount > 0 {
+                    quickActionButton(
+                        icon: "exclamationmark.triangle.fill",
+                        label: "\(viewModel.totalOverdueCount) Overdue",
+                        color: .red
+                    ) {
+                        withAnimation(.snappy) { viewModel.selectedTab = .upcoming; viewModel.upcomingFilter = .overdue }
+                    }
+                }
+
+                if viewModel.dueTodayCount > 0 {
+                    quickActionButton(
+                        icon: "flame.fill",
+                        label: "\(viewModel.dueTodayCount) Today",
+                        color: .orange
+                    ) {
+                        withAnimation(.snappy) { viewModel.selectedTab = .upcoming; viewModel.upcomingFilter = .dueToday }
+                    }
+                }
+
+                quickActionButton(
+                    icon: "arrow.clockwise",
+                    label: "Refresh",
+                    color: .blue
+                ) {
+                    Task { await viewModel.loadInitialData() }
+                }
+
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/home") {
+                    Link(destination: url) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "safari")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Open in Browser")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.teal)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.teal.opacity(0.1))
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+        }
+        .contentMargins(.horizontal, 0)
+        .sheet(isPresented: $showGPASheet) {
+            BSGPACalculatorView(viewModel: viewModel)
+        }
+    }
+
+    private func quickActionButton(icon: String, label: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(color.opacity(0.1))
+            .clipShape(Capsule())
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: label)
     }
 
     // MARK: - Workload Card
@@ -1185,59 +1274,117 @@ struct BrightspaceView: View {
         )
     }
 
-    // MARK: - Semester GPA Card
+    // MARK: - Grade Snapshot Card
 
-    private func semesterGPACard(gpa: Double) -> some View {
-        HStack(spacing: 16) {
-            VStack(spacing: 4) {
-                Text(String(format: "%.2f", gpa))
-                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(gpa >= 3.5 ? .green : gpa >= 2.5 ? .orange : .red)
-                Text("Est. GPA")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 90)
-
-            Divider().frame(height: 40)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(viewModel.semesterGradedCourses)")
-                            .font(.subheadline.bold().monospacedDigit())
-                        Text("Graded")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
+    private func gradeSnapshotCard(_ gpa: Double) -> some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                Text("Grade Snapshot")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button {
+                    showGPASheet = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("GPA Calculator")
+                            .font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(viewModel.semesterCreditsAttempted)")
-                            .font(.subheadline.bold().monospacedDigit())
-                        Text("Courses")
-                            .font(.system(size: 9))
+                    .foregroundStyle(.blue)
+                }
+            }
+
+            HStack(spacing: 20) {
+                ZStack {
+                    Circle()
+                        .stroke(Color(.tertiarySystemGroupedBackground), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: animateDashboard ? gpa / 100 : 0)
+                        .stroke(
+                            gpa >= 80 ? Color.green : gpa >= 60 ? Color.orange : Color.red,
+                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.spring(duration: 0.8, bounce: 0.2), value: animateDashboard)
+                    VStack(spacing: 0) {
+                        Text("\(Int(gpa))%")
+                            .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                        Text("avg")
+                            .font(.system(size: 8))
                             .foregroundStyle(.secondary)
                     }
                 }
+                .frame(width: 64, height: 64)
 
-                let dist = viewModel.gradeLetterDistribution
-                if !dist.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(["A", "B", "C", "D", "F"], id: \.self) { letter in
-                            if let count = dist[letter], count > 0 {
-                                Text("\(letter)")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(letterColor(letter))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(letterColor(letter).opacity(0.1))
-                                    .clipShape(Capsule())
+                if let semGPA = viewModel.estimatedSemesterGPA {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text(String(format: "%.2f", semGPA))
+                                .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(semGPA >= 3.5 ? .green : semGPA >= 2.5 ? .orange : .red)
+                            Text("GPA")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            if let high = viewModel.highestGradeCourse {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 8, weight: .bold))
+                                    Text("\(Int(high.grade))%")
+                                        .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                }
+                                .foregroundStyle(.green)
+                            }
+                            if let low = viewModel.lowestGradeCourse {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(size: 8, weight: .bold))
+                                    Text("\(Int(low.grade))%")
+                                        .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                }
+                                .foregroundStyle(.red)
                             }
                         }
                     }
                 }
+
+                Spacer()
             }
 
-            Spacer()
+            let courseGrades = viewModel.activeCourses.compactMap { enrollment -> BSCourseGradeBar? in
+                guard let avg = viewModel.courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+                return BSCourseGradeBar(name: enrollment.orgUnit.name, percentage: avg, orgId: enrollment.orgUnit.id)
+            }
+            if courseGrades.count >= 2 {
+                Chart(courseGrades) { item in
+                    BarMark(
+                        x: .value("Grade", item.percentage),
+                        y: .value("Course", item.shortName)
+                    )
+                    .foregroundStyle(item.percentage >= 80 ? Color.green : item.percentage >= 60 ? Color.orange : Color.red)
+                    .clipShape(.rect(cornerRadius: 4))
+                    .annotation(position: .trailing, spacing: 4) {
+                        Text("\(Int(item.percentage))%")
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .foregroundStyle(item.percentage >= 80 ? .green : item.percentage >= 60 ? .orange : .red)
+                    }
+                }
+                .chartXScale(domain: 0...100)
+                .chartXAxis(.hidden)
+                .chartYAxis {
+                    AxisMarks { _ in
+                        AxisValueLabel()
+                            .font(.system(size: 9))
+                    }
+                }
+                .frame(height: CGFloat(courseGrades.count) * 28 + 16)
+            }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
@@ -1546,71 +1693,7 @@ struct BrightspaceView: View {
         .clipShape(.rect(cornerRadius: 14))
     }
 
-    // MARK: - Grade Overview Card
 
-    private func gradeOverviewCard(_ gpa: Double) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "chart.bar.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                Text("Grade Overview")
-                    .font(.subheadline.bold())
-                Spacer()
-
-                HStack(spacing: 12) {
-                    if let high = viewModel.highestGradeCourse {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 8, weight: .bold))
-                            Text("\(Int(high.grade))%")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        }
-                        .foregroundStyle(.green)
-                    }
-                    if let low = viewModel.lowestGradeCourse {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 8, weight: .bold))
-                            Text("\(Int(low.grade))%")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        }
-                        .foregroundStyle(.red)
-                    }
-                }
-            }
-
-            ForEach(viewModel.activeCourses, id: \.orgUnit.id) { enrollment in
-                if let avg = viewModel.courseGradeAverage(for: enrollment.orgUnit.id) {
-                    HStack(spacing: 10) {
-                        Text(enrollment.orgUnit.name)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(Color(.tertiarySystemGroupedBackground))
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(avg >= 80 ? Color.green : avg >= 60 ? Color.orange : Color.red)
-                                    .frame(width: geo.size.width * min(avg / 100, 1.0))
-                            }
-                        }
-                        .frame(width: 80, height: 8)
-
-                        Text("\(Int(avg))%")
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(avg >= 80 ? .green : avg >= 60 ? .orange : .red)
-                            .frame(width: 36, alignment: .trailing)
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 14))
-    }
 
     // MARK: - Recent Announcements
 
@@ -2410,6 +2493,21 @@ private struct BSCourseMiniStat: View {
                 .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+struct BSCourseGradeBar: Identifiable {
+    let name: String
+    let percentage: Double
+    let orgId: Int
+    var id: Int { orgId }
+
+    var shortName: String {
+        let parts = name.split(separator: " ")
+        if parts.count > 3 {
+            return parts.prefix(3).joined(separator: " ") + "…"
+        }
+        return name.count > 25 ? String(name.prefix(22)) + "…" : name
     }
 }
 

@@ -495,6 +495,13 @@ struct BSGradeTrend: Identifiable {
     let index: Int
 }
 
+struct BSGradeChartItem: Identifiable {
+    let index: Int
+    let name: String
+    let percentage: Double
+    var id: Int { index }
+}
+
 nonisolated enum BSAssignmentStatus: Sendable {
     case upcoming
     case dueSoon

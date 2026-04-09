@@ -1,10 +1,12 @@
 import SwiftUI
+import Charts
 
 struct BSCourseDetailView: View {
     let enrollment: BSMyEnrollment
     let viewModel: BrightspaceViewModel
 
     @State private var selectedSection: CourseSection = .overview
+    @State private var animateGrades: Bool = false
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -42,6 +44,34 @@ struct BSCourseDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(enrollment.orgUnit.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                       let url = URL(string: "\(baseURL)/d2l/home/\(orgId)") {
+                        Link(destination: url) {
+                            Label("Open in Browser", systemImage: "safari")
+                        }
+                    }
+                    Button {
+                        Task {
+                            await viewModel.loadGrades(for: orgId)
+                            await viewModel.loadDropboxFolders(for: orgId)
+                            await viewModel.loadNews(for: orgId)
+                            await viewModel.loadContentModules(for: orgId)
+                            await viewModel.loadCalendarEvents(for: orgId)
+                        }
+                    } label: {
+                        Label("Refresh Course", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.6).delay(0.2)) { animateGrades = true }
+        }
     }
 
     private var courseHeader: some View {
@@ -422,14 +452,54 @@ struct BSCourseDetailView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            HStack(spacing: 3) {
-                ForEach(Array(percentages.sorted().enumerated()), id: \.offset) { _, pct in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(pct >= 80 ? Color.green : pct >= 60 ? Color.orange : Color.red)
-                        .frame(maxWidth: .infinity, maxHeight: max(CGFloat(pct) / 100 * 40, 4))
-                }
+            let gradeItems = grades.enumerated().compactMap { idx, g -> BSGradeChartItem? in
+                guard let pct = g.percentage else { return nil }
+                return BSGradeChartItem(index: idx, name: g.gradeObjectName ?? "Item \(idx+1)", percentage: pct)
             }
-            .frame(height: 40, alignment: .bottom)
+            if gradeItems.count >= 2 {
+                Chart(gradeItems) { item in
+                    BarMark(
+                        x: .value("Item", item.name),
+                        y: .value("Grade", animateGrades ? item.percentage : 0)
+                    )
+                    .foregroundStyle(item.percentage >= 80 ? Color.green.gradient : item.percentage >= 60 ? Color.orange.gradient : Color.red.gradient)
+                    .clipShape(.rect(cornerRadius: 3))
+
+                    RuleMark(y: .value("Average", avg))
+                        .foregroundStyle(courseColor.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .trailing) {
+                            Text("\(Int(avg))% avg")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(courseColor)
+                        }
+                }
+                .chartYScale(domain: 0...100)
+                .chartXAxis(.hidden)
+                .chartYAxis {
+                    AxisMarks(values: [0, 25, 50, 75, 100]) { value in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2]))
+                        AxisValueLabel {
+                            if let v = value.as(Int.self) {
+                                Text("\(v)")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 120)
+                .animation(.spring(duration: 0.8, bounce: 0.2), value: animateGrades)
+            } else {
+                HStack(spacing: 3) {
+                    ForEach(Array(percentages.sorted().enumerated()), id: \.offset) { _, pct in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(pct >= 80 ? Color.green : pct >= 60 ? Color.orange : Color.red)
+                            .frame(maxWidth: .infinity, maxHeight: max(CGFloat(pct) / 100 * 40, 4))
+                    }
+                }
+                .frame(height: 40, alignment: .bottom)
+            }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
@@ -579,7 +649,7 @@ struct BSCourseDetailView: View {
                 Image(systemName: "chart.xyaxis.line")
                     .font(.caption)
                     .foregroundStyle(courseColor)
-                Text("Grade Trend")
+                Text("Cumulative Grade Trend")
                     .font(.subheadline.bold())
                 Spacer()
                 if let last = trendData.last {
@@ -589,74 +659,46 @@ struct BSCourseDetailView: View {
                 }
             }
 
-            GeometryReader { geo in
-                let width = geo.size.width
-                let height: CGFloat = 100
-                let minPct = max((trendData.map(\.percentage).min() ?? 0) - 10, 0)
-                let maxPct = min((trendData.map(\.percentage).max() ?? 100) + 10, 100)
-                let range = max(maxPct - minPct, 1)
+            Chart(trendData) { point in
+                LineMark(
+                    x: .value("Item", point.index),
+                    y: .value("Grade", animateGrades ? point.percentage : (trendData.first?.percentage ?? 50))
+                )
+                .foregroundStyle(courseColor)
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .interpolationMethod(.catmullRom)
 
-                ZStack(alignment: .bottom) {
-                    HStack(spacing: 0) {
-                        ForEach([0.25, 0.5, 0.75], id: \.self) { fraction in
-                            Rectangle()
-                                .fill(Color(.tertiarySystemGroupedBackground))
-                                .frame(height: 1)
-                                .frame(maxWidth: .infinity)
-                                .offset(y: -height * fraction)
-                        }
-                    }
-
-                    Path { path in
-                        for (i, point) in trendData.enumerated() {
-                            let x = trendData.count > 1 ? width * CGFloat(i) / CGFloat(trendData.count - 1) : width / 2
-                            let y = height - height * CGFloat(point.percentage - minPct) / CGFloat(range)
-                            if i == 0 {
-                                path.move(to: CGPoint(x: x, y: y))
-                            } else {
-                                path.addLine(to: CGPoint(x: x, y: y))
-                            }
-                        }
-                    }
-                    .stroke(courseColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-
-                    Path { path in
-                        for (i, point) in trendData.enumerated() {
-                            let x = trendData.count > 1 ? width * CGFloat(i) / CGFloat(trendData.count - 1) : width / 2
-                            let y = height - height * CGFloat(point.percentage - minPct) / CGFloat(range)
-                            if i == 0 {
-                                path.move(to: CGPoint(x: x, y: y))
-                            } else {
-                                path.addLine(to: CGPoint(x: x, y: y))
-                            }
-                        }
-                        if let lastIdx = trendData.indices.last {
-                            let lastX = trendData.count > 1 ? width * CGFloat(lastIdx) / CGFloat(trendData.count - 1) : width / 2
-                            path.addLine(to: CGPoint(x: lastX, y: height))
-                            path.addLine(to: CGPoint(x: 0, y: height))
-                            path.closeSubpath()
-                        }
-                    }
-                    .fill(
-                        LinearGradient(
-                            colors: [courseColor.opacity(0.2), courseColor.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                AreaMark(
+                    x: .value("Item", point.index),
+                    y: .value("Grade", animateGrades ? point.percentage : (trendData.first?.percentage ?? 50))
+                )
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [courseColor.opacity(0.2), courseColor.opacity(0.02)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
+                )
+                .interpolationMethod(.catmullRom)
 
-                    ForEach(trendData) { point in
-                        let x = trendData.count > 1 ? width * CGFloat(point.index) / CGFloat(trendData.count - 1) : width / 2
-                        let y = height - height * CGFloat(point.percentage - minPct) / CGFloat(range)
-                        Circle()
-                            .fill(courseColor)
-                            .frame(width: 6, height: 6)
-                            .position(x: x, y: y)
-                    }
-                }
-                .frame(height: height)
+                PointMark(
+                    x: .value("Item", point.index),
+                    y: .value("Grade", animateGrades ? point.percentage : (trendData.first?.percentage ?? 50))
+                )
+                .foregroundStyle(courseColor)
+                .symbolSize(20)
             }
-            .frame(height: 100)
+            .chartYScale(domain: max(0, (trendData.map(\.percentage).min() ?? 0) - 10)...min(100, (trendData.map(\.percentage).max() ?? 100) + 10))
+            .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks(position: .leading) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2]))
+                    AxisValueLabel()
+                        .font(.system(size: 8))
+                }
+            }
+            .frame(height: 120)
+            .animation(.spring(duration: 0.8, bounce: 0.2), value: animateGrades)
 
             HStack {
                 if let first = trendData.first {
