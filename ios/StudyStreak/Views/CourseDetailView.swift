@@ -21,6 +21,10 @@ struct CourseDetailView: View {
     @State private var submitWork: GCCourseWork?
     @State private var classmates: [GCStudent] = []
     @State private var isLoadingClassmates: Bool = false
+    @State private var searchText: String = ""
+    @State private var isRefreshing: Bool = false
+    @State private var sortOption: SortOption = .dueDate
+    @State private var showSortMenu: Bool = false
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -78,6 +82,13 @@ struct CourseDetailView: View {
         case missing = "Missing"
     }
 
+    nonisolated enum SortOption: String, CaseIterable {
+        case dueDate = "Due Date"
+        case title = "Title"
+        case points = "Points"
+        case status = "Status"
+    }
+
     private var segmentCount: Int {
         var count = 4
         if !materials.isEmpty { count += 1 }
@@ -97,26 +108,55 @@ struct CourseDetailView: View {
                     .padding(.top, 14)
                     .padding(.bottom, 10)
 
+                if selectedSegment == 0 || selectedSegment == 1 {
+                    searchBar
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                }
+
                 contentSection
                     .padding(.horizontal)
                     .padding(.bottom, 32)
             }
+        }
+        .refreshable {
+            await refreshCourseData()
         }
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if let link = course.alternateLink, let url = URL(string: link) {
-                        Link(destination: url) {
-                            Label("Open in Google Classroom", systemImage: "safari")
+                    Section("Actions") {
+                        Button {
+                            Task { await refreshCourseData() }
+                        } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                        }
+                        if let link = course.alternateLink, let url = URL(string: link) {
+                            Link(destination: url) {
+                                Label("Open in Google Classroom", systemImage: "safari")
+                            }
                         }
                     }
-                    if let code = course.enrollmentCode, !code.isEmpty {
-                        Button {
-                            UIPasteboard.general.string = code
-                        } label: {
-                            Label("Copy Class Code: \(code)", systemImage: "doc.on.doc")
+                    Section {
+                        if let code = course.enrollmentCode, !code.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = code
+                            } label: {
+                                Label("Copy Class Code: \(code)", systemImage: "doc.on.doc")
+                            }
+                        }
+                    }
+                    if selectedSegment == 0 {
+                        Section("Sort By") {
+                            ForEach(SortOption.allCases, id: \.self) { option in
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) { sortOption = option }
+                                } label: {
+                                    Label(option.rawValue, systemImage: sortOption == option ? "checkmark" : "")
+                                }
+                            }
                         }
                     }
                 } label: {
@@ -154,6 +194,42 @@ struct CourseDetailView: View {
         .onAppear {
             withAnimation(.spring(duration: 0.5)) { appeared = true }
         }
+        .sensoryFeedback(.selection, trigger: selectedSegment)
+    }
+
+    private func refreshCourseData() async {
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await viewModel.loadCourseWork(for: course.id)
+        await viewModel.loadAnnouncements(for: course.id)
+        await viewModel.loadTopics(for: course.id)
+        await viewModel.loadCourseMaterials(for: course.id)
+        for work in (viewModel.courseWork[course.id] ?? []) {
+            await viewModel.loadSubmission(courseId: course.id, courseWorkId: work.id)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(selectedSegment == 0 ? "Search assignments..." : "Search grades...", text: $searchText)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+            if !searchText.isEmpty {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { searchText = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
     }
 
     // MARK: - Header
@@ -173,6 +249,30 @@ struct CourseDetailView: View {
                         .foregroundStyle(.white.opacity(0.05))
                         .rotationEffect(.degrees(-15))
                         .offset(x: 25, y: -15)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !courseWork.isEmpty {
+                        let progress = courseWork.isEmpty ? 0 : Double(completedCount) / Double(max(courseWork.count, 1))
+                        VStack(spacing: 3) {
+                            ZStack {
+                                Circle()
+                                    .stroke(.white.opacity(0.15), lineWidth: 3.5)
+                                Circle()
+                                    .trim(from: 0, to: appeared ? progress : 0)
+                                    .stroke(.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .animation(.spring(duration: 0.8).delay(0.3), value: appeared)
+                                Text("\(Int(progress * 100))%")
+                                    .font(.system(size: 10, weight: .heavy))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 42, height: 42)
+                            Text("done")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                        .padding(16)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -354,10 +454,34 @@ struct CourseDetailView: View {
                     topicFilterBar
                 }
 
+                if sortOption != .dueDate {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Sorted by \(sortOption.rawValue)")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) { sortOption = .dueDate }
+                        } label: {
+                            Text("Reset")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(courseColor)
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                }
+
                 let filtered = filteredAssignments
                 if filtered.isEmpty {
-                    CourseEmptyState(icon: "line.3.horizontal.decrease.circle", title: "No Results", subtitle: "No assignments match this filter.")
+                    CourseEmptyState(icon: "line.3.horizontal.decrease.circle", title: "No Results", subtitle: searchText.isEmpty ? "No assignments match this filter." : "No assignments match '\(searchText)'.")
                 } else {
+                    Text("\(filtered.count) assignment\(filtered.count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 4)
+
                     ForEach(filtered) { work in
                         Button {
                             selectedWork = work
@@ -365,7 +489,7 @@ struct CourseDetailView: View {
                             EnhancedWorkCard(work: work, submission: submissions[work.id], courseColor: courseColor)
                         }
                         .buttonStyle(.plain)
-                        .sensoryFeedback(.selection, trigger: selectedWork?.id)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
             }
@@ -442,21 +566,44 @@ struct CourseDetailView: View {
         var result: [GCCourseWork]
         switch assignmentFilter {
         case .all:
-            result = courseWork.sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+            result = courseWork
         case .upcoming:
             result = courseWork.filter { ($0.dueAsDate ?? .distantFuture) > now }
-                .sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
         case .completed:
             result = courseWork.filter { submissions[$0.id]?.isCompleted == true }
-                .sorted { ($0.dueAsDate ?? .distantPast) > ($1.dueAsDate ?? .distantPast) }
         case .missing:
             result = courseWork.filter { work in
                 let sub = submissions[work.id]
                 let notDone = sub == nil || !(sub?.isCompleted ?? false)
                 let overdue = (work.dueAsDate ?? .distantFuture) < now
                 return notDone && overdue
-            }.sorted { ($0.dueAsDate ?? .distantPast) > ($1.dueAsDate ?? .distantPast) }
+            }
         }
+
+        if !searchText.isEmpty {
+            result = result.filter { $0.title.localizedStandardContains(searchText) || ($0.description ?? "").localizedStandardContains(searchText) }
+        }
+
+        if let topicId = selectedTopicFilter {
+            result = result.filter { $0.topicId == topicId }
+        }
+
+        switch sortOption {
+        case .dueDate:
+            result.sort { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+        case .title:
+            result.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .points:
+            result.sort { ($0.maxPoints ?? 0) > ($1.maxPoints ?? 0) }
+        case .status:
+            result.sort {
+                let s0 = submissions[$0.id]?.isCompleted ?? false
+                let s1 = submissions[$1.id]?.isCompleted ?? false
+                if s0 != s1 { return !s0 }
+                return ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture)
+            }
+        }
+
         return result
     }
 
@@ -478,17 +625,22 @@ struct CourseDetailView: View {
         if graded.isEmpty {
             CourseEmptyState(icon: "chart.bar.doc.horizontal", title: "No Grades", subtitle: "Grades will appear here once assignments are returned.")
         } else {
+            let filteredGraded = searchText.isEmpty ? graded : graded.filter { $0.work.title.localizedStandardContains(searchText) }
             VStack(spacing: 12) {
                 gradeOverviewCard(graded: graded)
                 gradeDistributionBar(graded: graded)
 
-                ForEach(graded, id: \.work.id) { item in
-                    Button {
-                        selectedWork = item.work
-                    } label: {
-                        EnhancedGradeCard(work: item.work, submission: item.submission, courseColor: courseColor)
+                if !filteredGraded.isEmpty {
+                    ForEach(filteredGraded, id: \.work.id) { item in
+                        Button {
+                            selectedWork = item.work
+                        } label: {
+                            EnhancedGradeCard(work: item.work, submission: item.submission, courseColor: courseColor)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                } else {
+                    CourseEmptyState(icon: "magnifyingglass", title: "No Results", subtitle: "No grades match '\(searchText)'.")
                 }
             }
         }

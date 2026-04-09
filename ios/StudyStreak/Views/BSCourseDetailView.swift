@@ -13,6 +13,16 @@ struct BSCourseDetailView: View {
     @State private var gradeGoalInput: Double = 80
     @State private var showNoteEditor: Bool = false
     @State private var noteText: String = ""
+    @State private var searchText: String = ""
+    @State private var hasLoadedData: Bool = false
+    @State private var isRefreshing: Bool = false
+    @State private var assignmentSortOption: BSAssignmentSort = .dueDate
+
+    nonisolated enum BSAssignmentSort: String, CaseIterable, Sendable {
+        case dueDate = "Due Date"
+        case name = "Name"
+        case status = "Status"
+    }
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -34,6 +44,10 @@ struct BSCourseDetailView: View {
         case news = "News"
     }
 
+    private var showsSearch: Bool {
+        selectedSection == .assignments || selectedSection == .grades || selectedSection == .content || selectedSection == .news
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -42,11 +56,20 @@ struct BSCourseDetailView: View {
                     .padding(.horizontal)
                     .padding(.top, 12)
 
+                if showsSearch {
+                    bsSearchBar
+                        .padding(.horizontal)
+                        .padding(.top, 10)
+                }
+
                 sectionContent
                     .padding(.horizontal)
-                    .padding(.top, 16)
+                    .padding(.top, showsSearch ? 10 : 16)
                     .padding(.bottom, 32)
             }
+        }
+        .refreshable {
+            await refreshCourseData()
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle(enrollment.orgUnit.name)
@@ -120,6 +143,13 @@ struct BSCourseDetailView: View {
         .onAppear {
             withAnimation(.easeOut(duration: 0.6).delay(0.2)) { animateGrades = true }
             noteText = viewModel.courseNote(for: orgId)
+            if !hasLoadedData {
+                hasLoadedData = true
+                Task { await loadCourseDataIfNeeded() }
+            }
+        }
+        .onChange(of: selectedSection) { _, _ in
+            searchText = ""
         }
         .sheet(isPresented: $showSubmissionSheet) {
             if let target = submissionTarget {
@@ -162,6 +192,62 @@ struct BSCourseDetailView: View {
             )
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var bsSearchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(searchPlaceholder, text: $searchText)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+            if !searchText.isEmpty {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { searchText = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
+    private var searchPlaceholder: String {
+        switch selectedSection {
+        case .assignments: return "Search assignments..."
+        case .grades: return "Search grades..."
+        case .content: return "Search modules..."
+        case .news: return "Search announcements..."
+        default: return "Search..."
+        }
+    }
+
+    private func refreshCourseData() async {
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await viewModel.loadGrades(for: orgId) }
+            group.addTask { await viewModel.loadDropboxFolders(for: orgId) }
+            group.addTask { await viewModel.loadNews(for: orgId) }
+            group.addTask { await viewModel.loadContentModules(for: orgId) }
+            group.addTask { await viewModel.loadCalendarEvents(for: orgId) }
+            group.addTask { await viewModel.loadQuizzes(for: orgId) }
+            group.addTask { await viewModel.loadDiscussionForums(for: orgId) }
+        }
+    }
+
+    private func loadCourseDataIfNeeded() async {
+        let hasGrades = !viewModel.gradesForCourse(orgId).isEmpty
+        let hasFolders = !viewModel.assignmentsForCourse(orgId).isEmpty
+        let hasContent = !viewModel.contentForCourse(orgId).isEmpty
+        if !hasGrades && !hasFolders && !hasContent {
+            await refreshCourseData()
         }
     }
 
@@ -210,6 +296,11 @@ struct BSCourseDetailView: View {
                                     .padding(.vertical, 4)
                                     .background(.ultraThinMaterial.opacity(0.4))
                                     .clipShape(Capsule())
+                                }
+                                if isRefreshing {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .scaleEffect(0.7)
                                 }
                             }
                         }
@@ -769,9 +860,10 @@ struct BSCourseDetailView: View {
 
     @ViewBuilder
     private var gradesSection: some View {
-        let grades = viewModel.gradesForCourse(orgId).filter { $0.pointsNumerator != nil }
+        let allGrades = viewModel.gradesForCourse(orgId).filter { $0.pointsNumerator != nil }
+        let grades = searchText.isEmpty ? allGrades : allGrades.filter { ($0.gradeObjectName ?? "").localizedStandardContains(searchText) }
 
-        if grades.isEmpty {
+        if allGrades.isEmpty {
             BSDetailEmptyState(icon: "chart.bar", title: "No Grades Yet", subtitle: "Grades will appear here once posted.")
         } else {
             VStack(spacing: 10) {
@@ -797,12 +889,12 @@ struct BSCourseDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Course Average")
                                 .font(.headline)
-                            Text("\(grades.count) graded items")
+                            Text("\(allGrades.count) graded items")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
-                            let highest = grades.compactMap(\.percentage).max()
-                            let lowest = grades.compactMap(\.percentage).min()
+                            let highest = allGrades.compactMap(\.percentage).max()
+                            let lowest = allGrades.compactMap(\.percentage).min()
                             if let high = highest, let low = lowest {
                                 HStack(spacing: 12) {
                                     Label("\(Int(high))%", systemImage: "arrow.up")
@@ -827,6 +919,10 @@ struct BSCourseDetailView: View {
                 }
 
                 whatIfCalculatorSection
+
+                if grades.isEmpty && !searchText.isEmpty {
+                    BSDetailEmptyState(icon: "magnifyingglass", title: "No Results", subtitle: "No grades match '\(searchText)'.")
+                }
 
                 ForEach(grades) { grade in
                     HStack(spacing: 12) {
@@ -1350,34 +1446,84 @@ struct BSCourseDetailView: View {
     @ViewBuilder
     private var assignmentsSection: some View {
         let all = viewModel.assignmentsForCourse(orgId)
-        let upcoming = all.filter { ($0.dueAsDate ?? .distantFuture) > Date() }
-            .sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
-        let past = all.filter { guard let d = $0.dueAsDate else { return true }; return d <= Date() }
+        let filtered = searchText.isEmpty ? all : all.filter { $0.name.localizedStandardContains(searchText) || ($0.instructions?.text ?? "").localizedStandardContains(searchText) }
+
+        var sorted: [BSDropboxFolder] {
+            switch assignmentSortOption {
+            case .dueDate:
+                return filtered.sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+            case .name:
+                return filtered.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            case .status:
+                return filtered.sorted {
+                    let c0 = viewModel.isAssignmentCompleted($0.id)
+                    let c1 = viewModel.isAssignmentCompleted($1.id)
+                    if c0 != c1 { return !c0 }
+                    return ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture)
+                }
+            }
+        }
+
+        let upcoming = sorted.filter { ($0.dueAsDate ?? .distantFuture) > Date() }
+        let past = sorted.filter { guard let d = $0.dueAsDate else { return true }; return d <= Date() }
 
         if all.isEmpty {
             BSDetailEmptyState(icon: "doc.text", title: "No Assignments", subtitle: "Dropbox assignments will appear here.")
+        } else if filtered.isEmpty {
+            BSDetailEmptyState(icon: "magnifyingglass", title: "No Results", subtitle: "No assignments match '\(searchText)'.")
         } else {
             VStack(spacing: 14) {
-                if !upcoming.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Upcoming (\(upcoming.count))", systemImage: "clock.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.orange)
-
-                        ForEach(upcoming) { folder in
-                            courseAssignmentRow(folder)
+                HStack {
+                    Text("\(filtered.count) assignment\(filtered.count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Menu {
+                        ForEach(BSAssignmentSort.allCases, id: \.self) { option in
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) { assignmentSortOption = option }
+                            } label: {
+                                Label(option.rawValue, systemImage: assignmentSortOption == option ? "checkmark" : "")
+                            }
                         }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(assignmentSortOption.rawValue)
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundStyle(.secondary)
                     }
                 }
 
-                if !past.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Past (\(past.count))", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.secondary)
+                if assignmentSortOption != .dueDate {
+                    ForEach(sorted) { folder in
+                        let isPast = (folder.dueAsDate ?? .distantFuture) <= Date()
+                        courseAssignmentRow(folder, isPast: isPast)
+                    }
+                } else {
+                    if !upcoming.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Upcoming (\(upcoming.count))", systemImage: "clock.fill")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.orange)
 
-                        ForEach(past) { folder in
-                            courseAssignmentRow(folder, isPast: true)
+                            ForEach(upcoming) { folder in
+                                courseAssignmentRow(folder)
+                            }
+                        }
+                    }
+
+                    if !past.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Past (\(past.count))", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.secondary)
+
+                            ForEach(past) { folder in
+                                courseAssignmentRow(folder, isPast: true)
+                            }
                         }
                     }
                 }
@@ -1500,12 +1646,23 @@ struct BSCourseDetailView: View {
 
     @ViewBuilder
     private var contentSection: some View {
-        let modules = viewModel.contentForCourse(orgId)
+        let allModules = viewModel.contentForCourse(orgId)
+        let modules = searchText.isEmpty ? allModules : allModules.filter {
+            ($0.title ?? "").localizedStandardContains(searchText) ||
+            ($0.topics ?? []).contains { ($0.title ?? "").localizedStandardContains(searchText) }
+        }
 
-        if modules.isEmpty {
+        if allModules.isEmpty {
             BSDetailEmptyState(icon: "folder", title: "No Content", subtitle: "Course content modules will appear here.")
+        } else if modules.isEmpty {
+            BSDetailEmptyState(icon: "magnifyingglass", title: "No Results", subtitle: "No modules match '\(searchText)'.")
         } else {
             VStack(spacing: 10) {
+                Text("\(modules.count) module\(modules.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 ForEach(modules) { module in
                     BSContentModuleCard(module: module, courseColor: courseColor)
                 }
@@ -1605,11 +1762,17 @@ struct BSCourseDetailView: View {
 
     @ViewBuilder
     private var newsSection: some View {
-        let news = viewModel.newsForCourse(orgId)
+        let allNews = viewModel.newsForCourse(orgId)
             .sorted { lhsDate(for: $0) > lhsDate(for: $1) }
+        let news = searchText.isEmpty ? allNews : allNews.filter {
+            ($0.title ?? "").localizedStandardContains(searchText) ||
+            ($0.body?.text ?? "").localizedStandardContains(searchText)
+        }
 
-        if news.isEmpty {
+        if allNews.isEmpty {
             BSDetailEmptyState(icon: "megaphone", title: "No Announcements", subtitle: "Course news will appear here.")
+        } else if news.isEmpty {
+            BSDetailEmptyState(icon: "magnifyingglass", title: "No Results", subtitle: "No announcements match '\(searchText)'.")
         } else {
             VStack(spacing: 10) {
                 ForEach(news) { item in
