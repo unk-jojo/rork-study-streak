@@ -334,15 +334,22 @@ struct AccountabilityPartnerView: View {
 
                 Spacer()
 
-                Text("JOIN")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        LinearGradient(colors: [.green, .mint], startPoint: .leading, endPoint: .trailing)
-                    )
-                    .clipShape(Capsule())
+                Button {
+                    if let partner = studying.first {
+                        viewModel.selectedPartner = partner
+                    }
+                } label: {
+                    Text("JOIN")
+                        .font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            LinearGradient(colors: [.green, .mint], startPoint: .leading, endPoint: .trailing)
+                        )
+                        .clipShape(Capsule())
+                }
+                .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.selectedPartner?.id)
             }
             .padding(14)
             .background(
