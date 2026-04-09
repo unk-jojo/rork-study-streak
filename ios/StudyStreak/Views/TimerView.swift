@@ -25,6 +25,8 @@ struct TimerView: View {
     @State private var pauseBlinkVisible: Bool = true
     @State private var showExtendMenu: Bool = false
     @State private var milestoneReached: Int = 0
+    @State private var ringRotation: Double = 0
+    @State private var breatheScale: CGFloat = 1.0
 
     var body: some View {
         NavigationStack {
@@ -55,8 +57,13 @@ struct TimerView: View {
                         modePicker
                             .padding(.top, 12)
 
+                        if !viewModel.isTimerRunning {
+                            greetingHeader
+                                .padding(.top, 16)
+                        }
+
                         timerDisplay
-                            .padding(.top, 24)
+                            .padding(.top, viewModel.isTimerRunning ? 20 : 16)
 
                         if viewModel.isTimerRunning {
                             dailyGoalProgressBar
@@ -200,6 +207,40 @@ struct TimerView: View {
         }
     }
 
+    // MARK: - Greeting
+
+    private var greetingHeader: some View {
+        VStack(spacing: 4) {
+            Text(timeOfDayGreeting)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(motivationalTagline)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .transition(.opacity)
+    }
+
+    private var timeOfDayGreeting: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<12: return "Good Morning"
+        case 12..<17: return "Good Afternoon"
+        case 17..<21: return "Good Evening"
+        default: return "Late Night"
+        }
+    }
+
+    private var motivationalTagline: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<12: return "Start your day with focus"
+        case 12..<17: return "Keep the momentum going"
+        case 17..<21: return "Finish strong today"
+        default: return "Burning the midnight oil"
+        }
+    }
+
     // MARK: - Background
 
     private var backgroundGradient: some View {
@@ -272,7 +313,7 @@ struct TimerView: View {
     // MARK: - Mode Picker
 
     private var modePicker: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ForEach(TimerMode.allCases, id: \.self) { mode in
                 Button {
                     guard !viewModel.isTimerRunning else { return }
@@ -280,23 +321,36 @@ struct TimerView: View {
                         viewModel.timerMode = mode
                     }
                 } label: {
-                    Text(mode.rawValue)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            viewModel.timerMode == mode
-                            ? accentColor.opacity(0.15)
-                            : Color.clear
-                        )
-                        .foregroundStyle(viewModel.timerMode == mode ? accentColor : .secondary)
+                    HStack(spacing: 5) {
+                        Image(systemName: modeIcon(for: mode))
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(mode.rawValue)
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        viewModel.timerMode == mode
+                        ? accentColor.opacity(0.15)
+                        : Color.clear
+                    )
+                    .foregroundStyle(viewModel.timerMode == mode ? accentColor : .secondary)
+                    .clipShape(Capsule())
                 }
                 .disabled(viewModel.isTimerRunning)
             }
         }
-        .clipShape(Capsule())
+        .padding(4)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(Capsule())
+    }
+
+    private func modeIcon(for mode: TimerMode) -> String {
+        switch mode {
+        case .stopwatch: return "stopwatch.fill"
+        case .timer: return "timer"
+        case .pomodoro: return "brain.head.profile.fill"
+        }
     }
 
     // MARK: - Timer Display
@@ -312,10 +366,10 @@ struct TimerView: View {
             }
 
             ZStack {
-                tickMarks
+                outerGlowRing
 
                 Circle()
-                    .stroke(Color(.quaternarySystemFill), lineWidth: 10)
+                    .stroke(Color(.quaternarySystemFill), lineWidth: 8)
                     .frame(width: 260, height: 260)
 
                 if viewModel.timerMode == .pomodoro {
@@ -327,15 +381,23 @@ struct TimerView: View {
                 }
 
                 if viewModel.isTimerRunning && !viewModel.isSessionPaused {
-                    Circle()
-                        .fill(accentColor.opacity(glowPhase ? 0.08 : 0.03))
-                        .frame(width: 220, height: 220)
-                        .animation(.easeInOut(duration: 2).repeatForever(autoreverses: true), value: glowPhase)
-                        .onAppear { glowPhase = true }
+                    breathingPulse
                 }
 
                 timerText
                     .opacity(viewModel.isSessionPaused ? (pauseBlinkVisible ? 1 : 0.3) : 1)
+            }
+            .scaleEffect(breatheScale)
+            .onAppear {
+                if viewModel.isTimerRunning && !viewModel.isSessionPaused {
+                    startBreathing()
+                }
+            }
+            .onChange(of: viewModel.isTimerRunning) { _, running in
+                if running { startBreathing() } else { stopBreathing() }
+            }
+            .onChange(of: viewModel.isSessionPaused) { _, paused in
+                if paused { stopBreathing() } else { startBreathing() }
             }
 
             if viewModel.isTimerRunning && viewModel.timerMode == .pomodoro {
@@ -344,19 +406,47 @@ struct TimerView: View {
         }
     }
 
-    private var tickMarks: some View {
+    private func startBreathing() {
+        withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) {
+            breatheScale = 1.015
+        }
+    }
+
+    private func stopBreathing() {
+        withAnimation(.easeOut(duration: 0.3)) {
+            breatheScale = 1.0
+        }
+    }
+
+    private var outerGlowRing: some View {
         ZStack {
             ForEach(0..<60, id: \.self) { index in
                 let isMajor = index % 5 == 0
-                Rectangle()
+                Capsule()
                     .fill(isMajor ? Color(.tertiaryLabel) : Color(.quaternaryLabel))
-                    .frame(width: isMajor ? 1.5 : 0.8, height: isMajor ? 10 : 5)
-                    .offset(y: -140)
+                    .frame(width: isMajor ? 2 : 1, height: isMajor ? 10 : 5)
+                    .offset(y: -142)
                     .rotationEffect(.degrees(Double(index) * 6))
             }
         }
-        .frame(width: 280, height: 280)
-        .opacity(viewModel.isTimerRunning ? 0.6 : 0.3)
+        .frame(width: 284, height: 284)
+        .opacity(viewModel.isTimerRunning ? 0.5 : 0.25)
+    }
+
+    private var breathingPulse: some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [accentColor.opacity(0.1), accentColor.opacity(0.02), .clear],
+                    center: .center,
+                    startRadius: 60,
+                    endRadius: 130
+                )
+            )
+            .frame(width: 260, height: 260)
+            .opacity(glowPhase ? 1 : 0.4)
+            .animation(.easeInOut(duration: 2.5).repeatForever(autoreverses: true), value: glowPhase)
+            .onAppear { glowPhase = true }
     }
 
     private var pomodoroRing: some View {
@@ -368,7 +458,7 @@ struct TimerView: View {
                 .trim(from: 0, to: viewModel.pomodoroProgress)
                 .stroke(
                     AngularGradient(
-                        colors: [pomodoroPhaseColor.opacity(0.6), pomodoroPhaseColor],
+                        colors: [pomodoroPhaseColor.opacity(0.4), pomodoroPhaseColor, pomodoroPhaseColor],
                         center: .center,
                         startAngle: .degrees(0),
                         endAngle: .degrees(360 * viewModel.pomodoroProgress)
@@ -379,6 +469,7 @@ struct TimerView: View {
                 .rotationEffect(.degrees(-90))
                 .animation(.smooth, value: viewModel.pomodoroRemainingSeconds)
                 .opacity(viewModel.isSessionPaused ? 0.4 : 1)
+                .shadow(color: pomodoroPhaseColor.opacity(viewModel.isSessionPaused ? 0 : 0.3), radius: 8)
 
             if viewModel.isTimerRunning && !viewModel.isSessionPaused {
                 progressDot(progress: viewModel.pomodoroProgress, color: pomodoroPhaseColor)
@@ -392,7 +483,7 @@ struct TimerView: View {
                 .trim(from: 0, to: viewModel.customTimerProgress)
                 .stroke(
                     AngularGradient(
-                        colors: [Color.blue.opacity(0.6), Color.blue],
+                        colors: [Color.blue.opacity(0.4), Color.indigo, Color.blue],
                         center: .center,
                         startAngle: .degrees(0),
                         endAngle: .degrees(360 * viewModel.customTimerProgress)
@@ -403,6 +494,7 @@ struct TimerView: View {
                 .rotationEffect(.degrees(-90))
                 .animation(.smooth, value: viewModel.customTimerRemainingSeconds)
                 .opacity(viewModel.isSessionPaused ? 0.4 : 1)
+                .shadow(color: Color.blue.opacity(viewModel.isSessionPaused ? 0 : 0.3), radius: 8)
 
             if viewModel.isTimerRunning && !viewModel.isSessionPaused {
                 progressDot(progress: viewModel.customTimerProgress, color: .blue)
@@ -411,23 +503,42 @@ struct TimerView: View {
     }
 
     private func stopwatchRing(subject: Subject) -> some View {
-        Circle()
-            .trim(from: 0, to: stopwatchProgress(for: subject))
-            .stroke(
-                Color.fromName(subject.colorName),
-                style: StrokeStyle(lineWidth: 10, lineCap: .round)
-            )
-            .frame(width: 260, height: 260)
-            .rotationEffect(.degrees(-90))
-            .animation(.smooth, value: viewModel.timerSeconds)
-            .opacity(viewModel.isSessionPaused ? 0.4 : 1)
+        let progress = stopwatchProgress(for: subject)
+        let color = Color.fromName(subject.colorName)
+        return ZStack {
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(
+                    AngularGradient(
+                        colors: [color.opacity(0.4), color, color],
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360 * progress)
+                    ),
+                    style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                )
+                .frame(width: 260, height: 260)
+                .rotationEffect(.degrees(-90))
+                .animation(.smooth, value: viewModel.timerSeconds)
+                .opacity(viewModel.isSessionPaused ? 0.4 : 1)
+                .shadow(color: color.opacity(viewModel.isSessionPaused ? 0 : 0.3), radius: 8)
+
+            if viewModel.isTimerRunning && !viewModel.isSessionPaused && progress > 0.01 {
+                progressDot(progress: progress, color: color)
+            }
+        }
     }
 
     private func progressDot(progress: Double, color: Color) -> some View {
         Circle()
             .fill(.white)
             .frame(width: 14, height: 14)
-            .shadow(color: color.opacity(0.5), radius: 4)
+            .shadow(color: color.opacity(0.6), radius: 6, x: 0, y: 0)
+            .overlay(
+                Circle()
+                    .fill(color.opacity(0.3))
+                    .frame(width: 22, height: 22)
+            )
             .offset(y: -130)
             .rotationEffect(.degrees(360 * progress - 90))
             .animation(.smooth, value: progress)
@@ -436,31 +547,14 @@ struct TimerView: View {
     private var timerText: some View {
         VStack(spacing: 6) {
             if viewModel.isTimerRunning {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(viewModel.isSessionPaused ? .yellow : accentColor)
-                        .frame(width: 6, height: 6)
-                        .opacity(pulseAnimation ? 1 : 0.3)
-                        .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulseAnimation)
-                        .onAppear { pulseAnimation = true }
-                        .onChange(of: viewModel.isTimerRunning) { _, newValue in
-                            pulseAnimation = newValue
-                        }
-
-                    if viewModel.isSessionPaused {
-                        Text("PAUSED")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.yellow)
-                            .tracking(1)
-                    }
-                }
+                statusIndicator
             }
 
             if viewModel.timerMode == .pomodoro {
                 let mins = viewModel.pomodoroRemainingSeconds / 60
                 let secs = viewModel.pomodoroRemainingSeconds % 60
                 Text(String(format: "%02d:%02d", mins, secs))
-                    .font(.system(size: 54, weight: .thin, design: .rounded))
+                    .font(.system(size: 56, weight: .thin, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText(countsDown: true))
                     .animation(.smooth, value: viewModel.pomodoroRemainingSeconds)
@@ -468,7 +562,7 @@ struct TimerView: View {
                 let mins = viewModel.customTimerRemainingSeconds / 60
                 let secs = viewModel.customTimerRemainingSeconds % 60
                 Text(String(format: "%02d:%02d", mins, secs))
-                    .font(.system(size: 54, weight: .thin, design: .rounded))
+                    .font(.system(size: 56, weight: .thin, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText(countsDown: true))
                     .animation(.smooth, value: viewModel.customTimerRemainingSeconds)
@@ -476,9 +570,15 @@ struct TimerView: View {
                 let hours = viewModel.timerSeconds / 3600
                 let minutes = (viewModel.timerSeconds % 3600) / 60
                 let seconds = viewModel.timerSeconds % 60
-                Text(String(format: "%02d:%02d:%02d", hours, minutes, seconds))
-                    .font(.system(size: 46, weight: .thin, design: .rounded))
-                    .monospacedDigit()
+                if hours > 0 {
+                    Text(String(format: "%d:%02d:%02d", hours, minutes, seconds))
+                        .font(.system(size: 48, weight: .thin, design: .rounded))
+                        .monospacedDigit()
+                } else {
+                    Text(String(format: "%02d:%02d", minutes, seconds))
+                        .font(.system(size: 56, weight: .thin, design: .rounded))
+                        .monospacedDigit()
+                }
             }
 
             if let subject = viewModel.timerSubject {
@@ -491,14 +591,40 @@ struct TimerView: View {
         }
     }
 
+    private var statusIndicator: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(viewModel.isSessionPaused ? .yellow : accentColor)
+                .frame(width: 7, height: 7)
+                .opacity(pulseAnimation ? 1 : 0.3)
+                .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulseAnimation)
+                .onAppear { pulseAnimation = true }
+                .onChange(of: viewModel.isTimerRunning) { _, newValue in
+                    pulseAnimation = newValue
+                }
+
+            if viewModel.isSessionPaused {
+                Text("PAUSED")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(.yellow)
+                    .tracking(1.5)
+            } else {
+                Text("ACTIVE")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(accentColor.opacity(0.7))
+                    .tracking(1.5)
+            }
+        }
+    }
+
     private var timerSubtitle: some View {
         Group {
             if viewModel.timerMode == .pomodoro {
-                Text("\(viewModel.pomodoroFocusMinutes) min focus")
+                Text("\(viewModel.pomodoroFocusMinutes) min focus · \(viewModel.pomodoroBreakMinutes) min break")
             } else if viewModel.timerMode == .timer {
                 Text("\(viewModel.customTimerMinutes) min session")
             } else {
-                Text("Select a subject")
+                Text("Select a subject to begin")
             }
         }
         .font(.subheadline)
@@ -518,6 +644,7 @@ struct TimerView: View {
                     Image(systemName: goalMet ? "checkmark.circle.fill" : "target")
                         .font(.caption2)
                         .foregroundStyle(goalMet ? .green : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
                     Text("Daily Goal")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -541,7 +668,7 @@ struct TimerView: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: geo.size.width * progress)
+                        .frame(width: max(geo.size.width * progress, 4))
                         .animation(.smooth(duration: 0.6), value: progress)
                 }
             }
@@ -558,19 +685,19 @@ struct TimerView: View {
     private var sessionStatsBar: some View {
         HStack(spacing: 0) {
             miniStat(icon: "clock.fill", value: viewModel.sessionElapsedFormatted, label: "Elapsed")
-            Divider().frame(height: 28)
+            miniDivider
             miniStat(
                 icon: "bolt.fill",
                 value: "\(Int(viewModel.focusPercentageToday))%",
                 label: "Focus"
             )
-            Divider().frame(height: 28)
+            miniDivider
 
             if viewModel.timerMode != .stopwatch {
                 Button {
                     showExtendMenu = true
                 } label: {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         Image(systemName: "plus.circle.fill")
                             .font(.body)
                             .symbolEffect(.bounce, value: extendTrigger)
@@ -608,8 +735,14 @@ struct TimerView: View {
         .clipShape(.rect(cornerRadius: 14))
     }
 
+    private var miniDivider: some View {
+        Rectangle()
+            .fill(Color(.separator).opacity(0.3))
+            .frame(width: 1, height: 28)
+    }
+
     private func miniStat(icon: String, value: String, label: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             HStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 9))
@@ -630,6 +763,7 @@ struct TimerView: View {
         HStack(spacing: 6) {
             Image(systemName: viewModel.selectedPreset?.iconName ?? "timer")
                 .font(.caption)
+                .symbolEffect(.pulse, isActive: !viewModel.isSessionPaused)
             Text((viewModel.selectedPreset?.name ?? "Custom Timer").uppercased())
                 .font(.caption.weight(.bold))
                 .tracking(1.2)
@@ -676,8 +810,8 @@ struct TimerView: View {
             }
 
             if viewModel.completedPomodoros > 0 {
-                Text("\(viewModel.completedPomodoros)")
-                    .font(.caption2.weight(.bold))
+                Text("\(viewModel.completedPomodoros)/\(viewModel.pomodorosBeforeLongBreak)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
             }
@@ -709,11 +843,11 @@ struct TimerView: View {
 
     private var customTimerInfo: some View {
         HStack(spacing: 0) {
-            statCell(value: "\(viewModel.customTimerMinutes)", label: "Total min")
-            Divider().frame(height: 36)
-            statCell(value: "\(viewModel.timerSeconds / 60)", label: "Elapsed")
-            Divider().frame(height: 36)
-            statCell(value: "\(Int(viewModel.customTimerProgress * 100))%", label: "Done")
+            statCell(value: "\(viewModel.customTimerMinutes)", label: "Total min", icon: "clock")
+            miniDivider.frame(height: 36)
+            statCell(value: "\(viewModel.timerSeconds / 60)", label: "Elapsed", icon: "hourglass")
+            miniDivider.frame(height: 36)
+            statCell(value: "\(Int(viewModel.customTimerProgress * 100))%", label: "Done", icon: "checkmark.circle")
         }
         .padding(.vertical, 14)
         .background(.regularMaterial)
@@ -722,16 +856,16 @@ struct TimerView: View {
 
     private var pomodoroInfo: some View {
         HStack(spacing: 0) {
-            statCell(value: "\(viewModel.completedPomodoros)", label: "Pomodoros")
-            Divider().frame(height: 36)
-            statCell(value: "\(viewModel.timerSeconds / 60)", label: "Focus min")
+            statCell(value: "\(viewModel.completedPomodoros)", label: "Pomodoros", icon: "brain.head.profile.fill")
+            miniDivider.frame(height: 36)
+            statCell(value: "\(viewModel.timerSeconds / 60)", label: "Focus min", icon: "flame.fill")
 
             if viewModel.isTimerRunning {
-                Divider().frame(height: 36)
+                miniDivider.frame(height: 36)
                 Button {
                     viewModel.skipPomodoroPhase()
                 } label: {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         Image(systemName: "forward.fill")
                             .font(.body)
                         Text("Skip")
@@ -747,13 +881,20 @@ struct TimerView: View {
         .clipShape(.rect(cornerRadius: 16))
     }
 
-    private func statCell(value: String, label: String) -> some View {
-        VStack(spacing: 2) {
+    private func statCell(value: String, label: String, icon: String? = nil) -> some View {
+        VStack(spacing: 3) {
             Text(value)
                 .font(.title3.weight(.bold).monospacedDigit())
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 3) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 8))
+                        .foregroundStyle(.tertiary)
+                }
+                Text(label)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -763,7 +904,7 @@ struct TimerView: View {
     private var presetPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Duration")
+                Label("Duration", systemImage: "clock.badge")
                     .font(.headline)
                 Spacer()
                 Button {
@@ -775,17 +916,22 @@ struct TimerView: View {
                 .tint(accentColor)
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
                 ForEach(TimerPreset.quickPresets) { preset in
                     presetCard(preset)
                 }
             }
 
             if !viewModel.savedPresets.isEmpty {
-                Text("My Presets")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                HStack(spacing: 6) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                    Text("My Presets")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 4)
 
                 ScrollView(.horizontal) {
                     HStack(spacing: 10) {
@@ -811,6 +957,7 @@ struct TimerView: View {
                 Image(systemName: preset.iconName)
                     .font(.title3)
                     .frame(height: 24)
+                    .symbolEffect(.bounce, value: isSelected)
                 Text(preset.formattedDuration)
                     .font(.subheadline.weight(.bold))
                 Text(preset.name)
@@ -819,7 +966,7 @@ struct TimerView: View {
                     .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, 14)
             .background(
                 isSelected
                 ? AnyShapeStyle(accentColor)
@@ -827,7 +974,12 @@ struct TimerView: View {
             )
             .foregroundStyle(isSelected ? .white : .primary)
             .clipShape(.rect(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(isSelected ? accentColor.opacity(0.3) : .clear, lineWidth: 2)
+            )
         }
+        .sensoryFeedback(.selection, trigger: isSelected)
     }
 
     private func savedPresetCard(_ preset: TimerPreset) -> some View {
@@ -871,19 +1023,23 @@ struct TimerView: View {
 
     private var subjectPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Subject")
+            Label("Subject", systemImage: "books.vertical.fill")
                 .font(.headline)
 
             if viewModel.activeSubjects.isEmpty {
                 HStack(spacing: 10) {
-                    Image(systemName: "books.vertical")
+                    Image(systemName: "plus.circle.dashed")
                         .font(.title3)
                         .foregroundStyle(.tertiary)
                     Text("Add subjects in the Subjects tab")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+                .padding(.horizontal, 16)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 12))
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -896,7 +1052,7 @@ struct TimerView: View {
                 .scrollIndicators(.hidden)
             }
 
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 focusToggle
                 blockAppsToggle
             }
@@ -945,6 +1101,7 @@ struct TimerView: View {
             HStack(spacing: 6) {
                 Image(systemName: viewModel.isDeepFocusEnabled ? "moon.fill" : "moon")
                     .font(.caption)
+                    .contentTransition(.symbolEffect(.replace))
                 Text("Deep Focus")
                     .font(.caption.weight(.semibold))
             }
@@ -963,6 +1120,7 @@ struct TimerView: View {
             HStack(spacing: 6) {
                 Image(systemName: viewModel.isAppBlockingEnabled ? "lock.fill" : "lock.open")
                     .font(.caption)
+                    .contentTransition(.symbolEffect(.replace))
                 Text("Block Apps")
                     .font(.caption.weight(.semibold))
                 if appBlocker.hasSelectedApps {
@@ -983,13 +1141,23 @@ struct TimerView: View {
             showSessionSummary = true
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "chart.bar.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
+                ZStack {
+                    Circle()
+                        .fill(.orange.opacity(0.12))
+                        .frame(width: 32, height: 32)
+                    Image(systemName: "chart.bar.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
 
-                Text("\(Int(viewModel.todayTotalMinutes)) min studied today")
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int(viewModel.todayTotalMinutes)) min studied today")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text("\(viewModel.sessions.filter { Calendar.current.isDateInToday($0.date) }.count) sessions")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 Spacer()
 
@@ -1009,7 +1177,7 @@ struct TimerView: View {
     private var controlButtons: some View {
         Group {
             if viewModel.isTimerRunning {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     HStack(spacing: 12) {
                         Button {
                             if viewModel.isSessionPaused {
@@ -1047,26 +1215,42 @@ struct TimerView: View {
                     }
                 }
             } else {
-                Button {
-                    guard let id = selectedSubjectId,
-                          let subject = viewModel.subject(for: id) else { return }
-                    viewModel.startTimer(for: subject)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "play.fill")
-                            .font(.body)
-                        Text("Start Studying")
-                            .font(.headline)
+                VStack(spacing: 12) {
+                    Button {
+                        guard let id = selectedSubjectId,
+                              let subject = viewModel.subject(for: id) else { return }
+                        viewModel.startTimer(for: subject)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                                .font(.body)
+                            Text("Start Studying")
+                                .font(.headline)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                    .buttonStyle(.borderedProminent)
+                    .tint(startButtonColor)
+                    .disabled(selectedSubjectId == nil)
+
+                    if selectedSubjectId == nil {
+                        Text("Choose a subject above to begin")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accentColor)
-                .disabled(selectedSubjectId == nil)
             }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.isTimerRunning)
+    }
+
+    private var startButtonColor: Color {
+        if let id = selectedSubjectId,
+           let subject = viewModel.subject(for: id) {
+            return Color.fromName(subject.colorName)
+        }
+        return accentColor
     }
 
     private var pausedHint: some View {
