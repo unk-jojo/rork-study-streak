@@ -193,11 +193,20 @@ class MusicViewModel {
             case .playing:
                 self.musicService.startProgressTracking()
                 self.syncFromAppleMusicPlayer()
-            case .paused, .stopped:
+            case .paused:
+                self.musicService.stopProgressTracking()
+            case .stopped:
                 self.musicService.stopProgressTracking()
             default:
                 break
             }
+        }
+
+        musicService.onQueueEntryChanged = { [weak self] in
+            guard let self else { return }
+            guard self.spotifyPreviewPlayer.currentTrackID == nil else { return }
+            guard self.isPlayingMusic else { return }
+            self.syncFromAppleMusicPlayer()
         }
 
         spotifyPreviewPlayer.onTrackFinished = { [weak self] in
@@ -560,19 +569,27 @@ class MusicViewModel {
     }
 
     private func playNextInSpotifyQueue() {
-        guard !spotifyQueue.isEmpty else { return }
+        guard !spotifyQueue.isEmpty else {
+            isPlayingMusic = false
+            currentTrackTitle = ""
+            currentArtistName = ""
+            currentArtworkURL = nil
+            currentAlbumName = ""
+            return
+        }
         let nextIndex = spotifyQueueIndex + 1
         if nextIndex < spotifyQueue.count {
             spotifyQueueIndex = nextIndex
             playSpotifyTrackDirectly(spotifyQueue[nextIndex])
         } else {
+            spotifyQueue = []
+            spotifyQueueIndex = -1
             isPlayingMusic = false
         }
     }
 
     private func fetchAndPlaySpotifyPreview(_ track: SpotifyTrackResult) async {
         spotifyPreviewPlayer.isLoading = true
-        isPlayingMusic = true
 
         if let previewURL = await musicService.fetchSpotifyTrackPreviewURL(trackID: track.id), !previewURL.isEmpty {
             spotifyPreviewPlayer.play(
@@ -583,14 +600,14 @@ class MusicViewModel {
                 artworkURL: track.artworkURL,
                 album: track.albumName
             )
+            isPlayingMusic = true
         } else {
             spotifyPreviewPlayer.isLoading = false
             if !spotifyQueue.isEmpty && spotifyQueueIndex + 1 < spotifyQueue.count {
                 playNextInSpotifyQueue()
             } else {
                 isPlayingMusic = false
-                showError("No preview available. Opening in Spotify...")
-                try? await Task.sleep(for: .milliseconds(800))
+                showError("No preview available for this track")
                 openSpotifyTrack(track)
             }
         }

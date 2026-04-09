@@ -49,7 +49,7 @@ struct MusicView: View {
                 }
                 .scrollIndicators(.hidden)
 
-                if viewModel.isPlayingMusic || viewModel.nowPlayingPlaylist != nil {
+                if viewModel.isPlayingMusic || viewModel.nowPlayingPlaylist != nil || viewModel.spotifyPreviewPlayer.isLoading {
                     nowPlayingBar
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -1476,13 +1476,33 @@ struct MusicView: View {
 
     private var nowPlayingBar: some View {
         VStack(spacing: 0) {
-            if viewModel.isPlayingMusic && !viewModel.currentTrackTitle.isEmpty {
+            if viewModel.spotifyPreviewPlayer.isLoading && !viewModel.currentTrackTitle.isEmpty {
+                NowPlayingBarContent(
+                    title: viewModel.currentTrackTitle,
+                    subtitle: viewModel.currentArtistName,
+                    artworkURL: viewModel.currentArtworkURL,
+                    isPlaying: false,
+                    isSpotifyPreview: true,
+                    hasSpotifyQueue: !viewModel.spotifyQueue.isEmpty,
+                    isLoading: true,
+                    progress: 0,
+                    sleepTimerActive: viewModel.isSleepTimerActive,
+                    sleepTimerText: viewModel.formattedSleepTimer,
+                    onPlayPause: { },
+                    onSkipBack: { viewModel.skipBackward() },
+                    onSkipForward: { viewModel.skipForward() },
+                    onStop: { viewModel.stopPlayback() },
+                    onTap: { viewModel.showNowPlayingSheet = true }
+                )
+            } else if viewModel.isPlayingMusic && !viewModel.currentTrackTitle.isEmpty {
                 NowPlayingBarContent(
                     title: viewModel.currentTrackTitle,
                     subtitle: viewModel.currentArtistName,
                     artworkURL: viewModel.currentArtworkURL,
                     isPlaying: viewModel.isPlayingMusic,
                     isSpotifyPreview: viewModel.spotifyPreviewPlayer.currentTrackID != nil,
+                    hasSpotifyQueue: !viewModel.spotifyQueue.isEmpty,
+                    isLoading: false,
                     progress: viewModel.isAppleMusicSource ? viewModel.musicService.playbackProgress : (viewModel.spotifyPreviewPlayer.currentTrackID != nil ? viewModel.spotifyPreviewPlayer.playbackProgress : nil),
                     sleepTimerActive: viewModel.isSleepTimerActive,
                     sleepTimerText: viewModel.formattedSleepTimer,
@@ -2096,6 +2116,8 @@ private struct NowPlayingBarContent: View {
     let artworkURL: String?
     let isPlaying: Bool
     let isSpotifyPreview: Bool
+    var hasSpotifyQueue: Bool = false
+    var isLoading: Bool = false
     let progress: Double?
     let sleepTimerActive: Bool
     let sleepTimerText: String
@@ -2104,6 +2126,10 @@ private struct NowPlayingBarContent: View {
     let onSkipForward: () -> Void
     let onStop: () -> Void
     var onTap: (() -> Void)? = nil
+
+    private var showSkipControls: Bool {
+        !isSpotifyPreview || hasSpotifyQueue
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2135,7 +2161,16 @@ private struct NowPlayingBarContent: View {
                                     }
                             }
 
-                            if isPlaying {
+                            if isLoading {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(.black.opacity(0.3))
+                                    .frame(width: 48, height: 48)
+                                    .overlay {
+                                        ProgressView()
+                                            .tint(.white)
+                                            .scaleEffect(0.7)
+                                    }
+                            } else if isPlaying {
                                 RoundedRectangle(cornerRadius: 12)
                                     .fill(.black.opacity(0.15))
                                     .frame(width: 48, height: 48)
@@ -2150,11 +2185,17 @@ private struct NowPlayingBarContent: View {
                                 .font(.subheadline.bold())
                                 .lineLimit(1)
                             HStack(spacing: 4) {
-                                Text(subtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                if isSpotifyPreview {
+                                if isLoading {
+                                    Text("Loading...")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text(subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if isSpotifyPreview && !isLoading {
                                     Text("· Preview")
                                         .font(.caption2)
                                         .foregroundStyle(.green)
@@ -2177,29 +2218,42 @@ private struct NowPlayingBarContent: View {
                 Spacer()
 
                 HStack(spacing: 14) {
-                    if !isSpotifyPreview {
+                    if showSkipControls {
                         Button(action: onSkipBack) {
                             Image(systemName: "backward.fill")
                                 .font(.caption.weight(.bold))
                         }
                     }
 
-                    Button(action: onPlayPause) {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .contentTransition(.symbolEffect(.replace))
+                    if isLoading {
+                        ProgressView()
+                            .tint(.primary)
+                    } else {
+                        Button(action: onPlayPause) {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.title3)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
                     }
 
-                    if !isSpotifyPreview {
+                    if showSkipControls {
                         Button(action: onSkipForward) {
                             Image(systemName: "forward.fill")
                                 .font(.caption.weight(.bold))
                         }
-                    } else {
+                    }
+
+                    if isSpotifyPreview && !hasSpotifyQueue {
                         Button(action: onStop) {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Button(action: onStop) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(.quaternary)
                         }
                     }
                 }
@@ -3310,17 +3364,34 @@ private struct SpotifyPlaylistDetailSheet: View {
                     }
                     .padding(.horizontal)
 
-                    Button {
-                        viewModel.openSpotifyPlaylist(playlist)
-                        dismiss()
-                    } label: {
-                        Label("Open in Spotify", systemImage: "arrow.up.right.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(.green.gradient)
-                            .clipShape(.rect(cornerRadius: 14))
+                    HStack(spacing: 12) {
+                        Button {
+                            if !viewModel.spotifyPlaylistTracks.isEmpty {
+                                viewModel.playSpotifyTrackFromQueue(viewModel.spotifyPlaylistTracks[0], queue: viewModel.spotifyPlaylistTracks)
+                            }
+                        } label: {
+                            Label("Play Previews", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(.green.gradient)
+                                .clipShape(.rect(cornerRadius: 14))
+                        }
+                        .disabled(viewModel.spotifyPlaylistTracks.isEmpty)
+                        .opacity(viewModel.spotifyPlaylistTracks.isEmpty ? 0.5 : 1)
+
+                        Button {
+                            viewModel.openSpotifyPlaylist(playlist)
+                            dismiss()
+                        } label: {
+                            Image(systemName: "arrow.up.right.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.green)
+                                .frame(width: 48, height: 48)
+                                .background(.green.opacity(0.12))
+                                .clipShape(.rect(cornerRadius: 14))
+                        }
                     }
                     .padding(.horizontal)
 

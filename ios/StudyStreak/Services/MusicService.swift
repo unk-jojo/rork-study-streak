@@ -38,6 +38,7 @@ class MusicService {
     private var stateObserver: AnyCancellable?
     private var queueObserver: AnyCancellable?
     var onPlaybackStatusChanged: ((MusicKit.MusicPlayer.PlaybackStatus) -> Void)?
+    var onQueueEntryChanged: (() -> Void)?
 
     init() {
         self.spotifyClientID = Config.EXPO_PUBLIC_SPOTIFY_CLIENT_ID
@@ -96,8 +97,15 @@ class MusicService {
 
     func syncQueueState() {
         let player = ApplicationMusicPlayer.shared
+        let previousEntry = currentQueueEntry
         currentQueueEntry = player.queue.currentEntry
         queueTrackCount = player.queue.entries.count
+
+        if let prev = previousEntry, let current = currentQueueEntry, prev.id != current.id {
+            onQueueEntryChanged?()
+        } else if previousEntry == nil && currentQueueEntry != nil {
+            onQueueEntryChanged?()
+        }
     }
 
     func startProgressTracking() {
