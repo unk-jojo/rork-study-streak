@@ -9,6 +9,8 @@ struct BSCourseDetailView: View {
     @State private var animateGrades: Bool = false
     @State private var submissionTarget: (orgUnitId: Int, folder: BSDropboxFolder, courseName: String)?
     @State private var showSubmissionSheet: Bool = false
+    @State private var showGradeGoalSheet: Bool = false
+    @State private var gradeGoalInput: Double = 80
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -23,6 +25,7 @@ struct BSCourseDetailView: View {
         case overview = "Overview"
         case grades = "Grades"
         case assignments = "Assignments"
+        case quizzes = "Quizzes"
         case content = "Content"
         case discussions = "Discussions"
         case calendar = "Calendar"
@@ -49,12 +52,39 @@ struct BSCourseDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        viewModel.togglePinned(orgId)
+                    } label: {
+                        Label(viewModel.isPinned(orgId) ? "Unpin Course" : "Pin Course", systemImage: viewModel.isPinned(orgId) ? "pin.slash" : "pin.fill")
+                    }
+                    Button {
+                        if let goal = viewModel.gradeGoal(for: orgId) {
+                            gradeGoalInput = goal
+                        }
+                        showGradeGoalSheet = true
+                    } label: {
+                        Label(viewModel.gradeGoal(for: orgId) != nil ? "Edit Grade Goal" : "Set Grade Goal", systemImage: "target")
+                    }
+                    Divider()
                     if let baseURL = BrightspaceService.shared.institutionBaseURL,
                        let url = URL(string: "\(baseURL)/d2l/home/\(orgId)") {
                         Link(destination: url) {
                             Label("Open in Browser", systemImage: "safari")
                         }
                     }
+                    if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                       let url = URL(string: "\(baseURL)/d2l/lms/classlist/classlist.d2l?ou=\(orgId)") {
+                        Link(destination: url) {
+                            Label("View Classlist", systemImage: "person.3.fill")
+                        }
+                    }
+                    if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                       let url = URL(string: "\(baseURL)/d2l/lms/email/compose.d2l?ou=\(orgId)") {
+                        Link(destination: url) {
+                            Label("Email Instructor", systemImage: "envelope.fill")
+                        }
+                    }
+                    Divider()
                     Button {
                         Task {
                             await viewModel.loadGrades(for: orgId)
@@ -62,6 +92,7 @@ struct BSCourseDetailView: View {
                             await viewModel.loadNews(for: orgId)
                             await viewModel.loadContentModules(for: orgId)
                             await viewModel.loadCalendarEvents(for: orgId)
+                            await viewModel.loadQuizzes(for: orgId)
                         }
                     } label: {
                         Label("Refresh Course", systemImage: "arrow.clockwise")
@@ -88,6 +119,22 @@ struct BSCourseDetailView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
+        }
+        .sheet(isPresented: $showGradeGoalSheet) {
+            BSGradeGoalSheet(
+                courseName: enrollment.orgUnit.name,
+                currentGrade: viewModel.courseGradeAverage(for: orgId),
+                goalValue: $gradeGoalInput,
+                hasExistingGoal: viewModel.gradeGoal(for: orgId) != nil,
+                onSave: {
+                    viewModel.setGradeGoal(gradeGoalInput, for: orgId)
+                },
+                onRemove: {
+                    viewModel.removeGradeGoal(for: orgId)
+                }
+            )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -224,6 +271,9 @@ struct BSCourseDetailView: View {
             return viewModel.upcomingAssignmentsForCourse(orgId).count
         case .grades:
             return viewModel.gradesForCourse(orgId).filter { $0.pointsNumerator != nil }.count
+        case .quizzes:
+            let now = Date()
+            return viewModel.quizzesForCourse(orgId).filter { ($0.dueAsDate ?? .distantPast) > now }.count
         default:
             return 0
         }
@@ -234,6 +284,7 @@ struct BSCourseDetailView: View {
         case .overview: return "square.grid.2x2.fill"
         case .grades: return "chart.bar.fill"
         case .assignments: return "doc.text.fill"
+        case .quizzes: return "questionmark.circle.fill"
         case .content: return "folder.fill"
         case .discussions: return "bubble.left.and.bubble.right.fill"
         case .calendar: return "calendar"
@@ -250,6 +301,8 @@ struct BSCourseDetailView: View {
             gradesSection
         case .assignments:
             assignmentsSection
+        case .quizzes:
+            quizzesSection
         case .content:
             contentSection
         case .discussions:
@@ -302,6 +355,72 @@ struct BSCourseDetailView: View {
                     value: "\(viewModel.newsForCourse(orgId).count)",
                     color: .teal
                 )
+                overviewStatCard(
+                    icon: "questionmark.circle.fill",
+                    title: "Quizzes",
+                    value: "\(viewModel.quizzesForCourse(orgId).count)",
+                    color: .pink
+                )
+                overviewStatCard(
+                    icon: "bubble.left.and.bubble.right.fill",
+                    title: "Forums",
+                    value: "\(viewModel.forumsForCourse(orgId).count)",
+                    color: .cyan
+                )
+            }
+
+            if let goal = viewModel.gradeGoal(for: orgId) {
+                gradeGoalProgressCard(goal: goal)
+            }
+
+            let courseQuizzes = viewModel.quizzesForCourse(orgId).filter { ($0.dueAsDate ?? .distantPast) > Date() }
+            if !courseQuizzes.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "questionmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.pink)
+                        Text("Upcoming Quizzes")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        Text("\(courseQuizzes.count)")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.pink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.pink.opacity(0.1))
+                            .clipShape(Capsule())
+                    }
+
+                    ForEach(courseQuizzes.prefix(3)) { quiz in
+                        HStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color.pink.opacity(0.6))
+                                .frame(width: 3, height: 40)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(quiz.name ?? "Quiz")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                HStack(spacing: 8) {
+                                    if let due = quiz.formattedDueDate {
+                                        Label(due, systemImage: "calendar")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.pink)
+                                    }
+                                    if let time = quiz.timeLimitLabel {
+                                        Label(time, systemImage: "timer")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 14))
             }
 
             let upcoming = viewModel.upcomingAssignmentsForCourse(orgId)
@@ -884,6 +1003,262 @@ struct BSCourseDetailView: View {
         .clipShape(.rect(cornerRadius: 14))
     }
 
+    // MARK: - Grade Goal Progress
+
+    private func gradeGoalProgressCard(goal: Double) -> some View {
+        let current = viewModel.courseGradeAverage(for: orgId)
+        let isOnTrack = (current ?? 0) >= goal
+
+        return VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "target")
+                    .font(.caption)
+                    .foregroundStyle(isOnTrack ? .green : .orange)
+                Text("Grade Goal")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button {
+                    gradeGoalInput = goal
+                    showGradeGoalSheet = true
+                } label: {
+                    Image(systemName: "pencil.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 16) {
+                VStack(spacing: 4) {
+                    Text(current.map { "\(Int($0))%" } ?? "—")
+                        .font(.title2.bold().monospacedDigit())
+                        .foregroundStyle(isOnTrack ? .green : .orange)
+                    Text("Current")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+
+                ZStack {
+                    Circle()
+                        .stroke(Color(.tertiarySystemGroupedBackground), lineWidth: 4)
+                    Circle()
+                        .trim(from: 0, to: min((current ?? 0) / goal, 1.0))
+                        .stroke(isOnTrack ? Color.green : Color.orange, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName: isOnTrack ? "checkmark" : "arrow.up")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(isOnTrack ? .green : .orange)
+                }
+                .frame(width: 44, height: 44)
+
+                VStack(spacing: 4) {
+                    Text("\(Int(goal))%")
+                        .font(.title2.bold().monospacedDigit())
+                        .foregroundStyle(courseColor)
+                    Text("Target")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+            if let current, !isOnTrack {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("Need \(Int(goal - current))% more to reach your goal")
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.orange)
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(Color.orange.opacity(0.08))
+                .clipShape(.rect(cornerRadius: 10))
+            } else if isOnTrack {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("You're on track! Keep it up.")
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.green)
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(Color.green.opacity(0.08))
+                .clipShape(.rect(cornerRadius: 10))
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder((isOnTrack ? Color.green : Color.orange).opacity(0.2), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Quizzes
+
+    @ViewBuilder
+    private var quizzesSection: some View {
+        let allQuizzes = viewModel.quizzesForCourse(orgId)
+        let now = Date()
+        let upcoming = allQuizzes.filter { ($0.dueAsDate ?? .distantFuture) > now }
+            .sorted { ($0.dueAsDate ?? .distantFuture) < ($1.dueAsDate ?? .distantFuture) }
+        let past = allQuizzes.filter { guard let d = $0.dueAsDate else { return false }; return d <= now }
+        let noDue = allQuizzes.filter { $0.dueDate == nil }
+
+        if allQuizzes.isEmpty {
+            BSDetailEmptyState(icon: "questionmark.circle", title: "No Quizzes", subtitle: "Quizzes will appear here when available.")
+        } else {
+            VStack(spacing: 14) {
+                HStack(spacing: 16) {
+                    VStack(spacing: 4) {
+                        Text("\(allQuizzes.count)")
+                            .font(.title2.bold().monospacedDigit())
+                        Text("Total")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 4) {
+                        Text("\(upcoming.count)")
+                            .font(.title2.bold().monospacedDigit())
+                            .foregroundStyle(.pink)
+                        Text("Upcoming")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 4) {
+                        Text("\(past.count)")
+                            .font(.title2.bold().monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text("Completed")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(14)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(.rect(cornerRadius: 14))
+
+                if !upcoming.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Upcoming (\(upcoming.count))", systemImage: "clock.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.pink)
+
+                        ForEach(upcoming) { quiz in
+                            quizRow(quiz)
+                        }
+                    }
+                }
+
+                if !noDue.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("No Due Date (\(noDue.count))", systemImage: "questionmark.circle")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+
+                        ForEach(noDue) { quiz in
+                            quizRow(quiz, isPast: true)
+                        }
+                    }
+                }
+
+                if !past.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Past (\(past.count))", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+
+                        ForEach(past) { quiz in
+                            quizRow(quiz, isPast: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func quizRow(_ quiz: BSQuiz, isPast: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isPast ? Color.secondary.opacity(0.1) : Color.pink.opacity(0.1))
+                    .frame(width: 40, height: 40)
+                Image(systemName: "questionmark.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(isPast ? Color.secondary : Color.pink)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(quiz.name ?? "Quiz")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                    .foregroundStyle(isPast ? .secondary : .primary)
+
+                HStack(spacing: 8) {
+                    if let due = quiz.formattedDueDate {
+                        Label(due, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(isPast ? Color.secondary : Color.pink)
+                    }
+                    if let time = quiz.timeLimitLabel {
+                        Label(time, systemImage: "timer")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let attempts = quiz.attemptLimit, quiz.hasAttemptLimit == true {
+                        Label("\(attempts) attempt\(attempts == 1 ? "" : "s")", systemImage: "arrow.counterclockwise")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let desc = quiz.description?.text, !desc.isEmpty {
+                    Text(desc)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer()
+
+            if !isPast, let due = quiz.dueAsDate {
+                let remaining = due.timeIntervalSince(Date())
+                let hours = Int(remaining / 3600)
+                if hours <= 24 {
+                    Text(hours < 1 ? "<1h" : "\(hours)h")
+                        .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                        .foregroundStyle(.pink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.pink.opacity(0.08))
+                        .clipShape(Capsule())
+                } else if hours <= 72 {
+                    Text("\(hours / 24)d")
+                        .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
     // MARK: - Assignments
 
     @ViewBuilder
@@ -1438,5 +1813,136 @@ private struct BSDetailEmptyState: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
         .padding(.bottom, 20)
+    }
+}
+
+struct BSGradeGoalSheet: View {
+    let courseName: String
+    let currentGrade: Double?
+    @Binding var goalValue: Double
+    let hasExistingGoal: Bool
+    let onSave: () -> Void
+    let onRemove: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                VStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.orange.opacity(0.12))
+                            .frame(width: 64, height: 64)
+                        Image(systemName: "target")
+                            .font(.system(size: 28))
+                            .foregroundStyle(.orange)
+                    }
+
+                    Text(courseName)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if let current = currentGrade {
+                    HStack(spacing: 20) {
+                        VStack(spacing: 4) {
+                            Text("\(Int(current))%")
+                                .font(.title2.bold().monospacedDigit())
+                                .foregroundStyle(current >= 80 ? .green : current >= 60 ? .orange : .red)
+                            Text("Current")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        Image(systemName: "arrow.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.tertiary)
+
+                        VStack(spacing: 4) {
+                            Text("\(Int(goalValue))%")
+                                .font(.title2.bold().monospacedDigit())
+                                .foregroundStyle(.orange)
+                            Text("Goal")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    Text("Target Grade: \(Int(goalValue))%")
+                        .font(.subheadline.weight(.semibold))
+
+                    Slider(value: $goalValue, in: 50...100, step: 1)
+                        .tint(.orange)
+
+                    HStack {
+                        Text("50%")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Text("100%")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal)
+
+                HStack(spacing: 6) {
+                    ForEach([70, 75, 80, 85, 90, 95], id: \.self) { preset in
+                        Button {
+                            goalValue = Double(preset)
+                        } label: {
+                            Text("\(preset)%")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Int(goalValue) == preset ? .white : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Int(goalValue) == preset ? Color.orange : Color(.tertiarySystemGroupedBackground))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+
+                Spacer()
+
+                VStack(spacing: 10) {
+                    Button {
+                        onSave()
+                        dismiss()
+                    } label: {
+                        Text("Set Goal")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(Color.orange.gradient)
+                            .clipShape(.rect(cornerRadius: 14))
+                    }
+
+                    if hasExistingGoal {
+                        Button(role: .destructive) {
+                            onRemove()
+                            dismiss()
+                        } label: {
+                            Text("Remove Goal")
+                                .font(.caption.weight(.medium))
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .padding(.top, 24)
+            .navigationTitle("Grade Goal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
     }
 }

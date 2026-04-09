@@ -535,6 +535,79 @@ nonisolated enum BSAssignmentStatus: Sendable {
     }
 }
 
+nonisolated struct BSQuiz: Identifiable, Codable, Sendable {
+    let quizId: Int
+    let name: String?
+    let isActive: Bool?
+    let sortOrder: Int?
+    let dueDate: String?
+    let startDate: String?
+    let endDate: String?
+    let description: BSRichText?
+    let hasAttemptLimit: Bool?
+    let attemptLimit: Int?
+    let timeLimitValue: Int?
+    let timeLimitEnforced: Bool?
+
+    var id: Int { quizId }
+
+    var dueAsDate: Date? {
+        guard let dueDate else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: dueDate) ?? ISO8601DateFormatter().date(from: dueDate)
+    }
+
+    var formattedDueDate: String? {
+        guard let date = dueAsDate else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    var timeLimitLabel: String? {
+        guard let mins = timeLimitValue, mins > 0 else { return nil }
+        if mins >= 60 {
+            let h = mins / 60
+            let m = mins % 60
+            return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+        }
+        return "\(mins)m"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case quizId = "QuizId"
+        case name = "Name"
+        case isActive = "IsActive"
+        case sortOrder = "SortOrder"
+        case dueDate = "DueDate"
+        case startDate = "StartDate"
+        case endDate = "EndDate"
+        case description = "Description"
+        case hasAttemptLimit = "HasAttemptLimit"
+        case attemptLimit = "AttemptsAllowed"
+        case timeLimitValue = "TimeLimitValue"
+        case timeLimitEnforced = "TimeLimitEnforced"
+    }
+}
+
+nonisolated struct BSQuizListResponse: Codable, Sendable {
+    let objects: [BSQuiz]?
+    let next: String?
+
+    enum CodingKeys: String, CodingKey {
+        case objects = "Objects"
+        case next = "Next"
+    }
+}
+
+struct BSGradeGoal {
+    var targetPercentage: Double
+    var courseName: String
+    var orgUnitId: Int
+}
+
 nonisolated enum BrightspaceError: Error, LocalizedError, Sendable {
     case notSignedIn
     case tokenExchangeFailed

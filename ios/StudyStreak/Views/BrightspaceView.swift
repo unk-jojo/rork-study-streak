@@ -1671,6 +1671,15 @@ struct BrightspaceView: View {
                 todayScheduleSection(todayEvents)
             }
 
+            let upcomingQuizzes = viewModel.upcomingQuizzes
+            if !upcomingQuizzes.isEmpty {
+                upcomingQuizzesCard(upcomingQuizzes)
+            }
+
+            if !viewModel.coursesNeedingAttention.isEmpty {
+                gradeGoalsCard
+            }
+
             if let gpa = viewModel.overallGPA {
                 gradeSnapshotCard(gpa)
             }
@@ -1844,6 +1853,14 @@ struct BrightspaceView: View {
                     icon: "megaphone.fill",
                     color: .teal
                 )
+                if viewModel.totalQuizCount > 0 {
+                    semesterStatPill(
+                        value: "\(viewModel.upcomingQuizCount)",
+                        label: "Quizzes",
+                        icon: "questionmark.circle.fill",
+                        color: .pink
+                    )
+                }
             }
 
             let coursesWithGrades = viewModel.activeCourses.compactMap { enrollment -> (name: String, avg: Double, color: Color)? in
@@ -2715,6 +2732,185 @@ struct BrightspaceView: View {
         }
     }
 
+    // MARK: - Upcoming Quizzes Card
+
+    private func upcomingQuizzesCard(_ quizzes: [(enrollment: BSMyEnrollment, quiz: BSQuiz)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.pink)
+                Text("Upcoming Quizzes")
+                    .font(.subheadline.bold())
+                Spacer()
+                Text("\(quizzes.count)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.pink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.pink.opacity(0.1))
+                    .clipShape(Capsule())
+            }
+
+            ForEach(quizzes.prefix(4), id: \.quiz.id) { item in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.pink.opacity(0.6))
+                        .frame(width: 3, height: 40)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.quiz.name ?? "Quiz")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(item.enrollment.orgUnit.name)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let due = item.quiz.formattedDueDate {
+                                Text("\u{00B7} \(due)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.pink)
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    if let time = item.quiz.timeLimitLabel {
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 8))
+                            Text(time)
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color(.tertiarySystemGroupedBackground))
+                        .clipShape(Capsule())
+                    }
+
+                    if let due = item.quiz.dueAsDate {
+                        let hours = Int(due.timeIntervalSince(Date()) / 3600)
+                        if hours <= 24 {
+                            Text(hours < 1 ? "<1h" : "\(hours)h")
+                                .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(.pink)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.pink.opacity(0.08))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.pink.opacity(0.15), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Grade Goals Card
+
+    @ViewBuilder
+    private var gradeGoalsCard: some View {
+        let needsAttention = viewModel.coursesNeedingAttention
+        let onTrack = viewModel.coursesOnTrack
+
+        if !needsAttention.isEmpty || !onTrack.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "target")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text("Grade Goals")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    if !onTrack.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 9))
+                            Text("\(onTrack.count) on track")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(.green)
+                    }
+                }
+
+                ForEach(needsAttention, id: \.enrollment.orgUnit.id) { item in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.enrollment.orgUnit.name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text("\(Int(item.current))%")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.orange)
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundStyle(.tertiary)
+                                Text("\(Int(item.goal))%")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer()
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color(.tertiarySystemGroupedBackground))
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color.orange.opacity(0.7))
+                                    .frame(width: geo.size.width * min(item.current / item.goal, 1.0))
+                            }
+                        }
+                        .frame(width: 60, height: 6)
+
+                        Text("-\(Int(item.goal - item.current))%")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.orange)
+                            .frame(width: 36, alignment: .trailing)
+                    }
+                }
+
+                ForEach(onTrack.prefix(2), id: \.enrollment.orgUnit.id) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.green)
+                        Text(item.enrollment.orgUnit.name)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int(item.current))%")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(Color.orange.opacity(0.15), lineWidth: 1)
+                    )
+            )
+        }
+    }
+
     // MARK: - Discussion Highlight
 
     @ViewBuilder
@@ -2810,20 +3006,48 @@ struct BrightspaceView: View {
             .clipShape(.rect(cornerRadius: 12))
 
             let courses = viewModel.filteredCourses
-            if courses.isEmpty {
+            let sortedCourses = courses.sorted { lhs, rhs in
+                let lhsPinned = viewModel.isPinned(lhs.orgUnit.id)
+                let rhsPinned = viewModel.isPinned(rhs.orgUnit.id)
+                if lhsPinned != rhsPinned { return lhsPinned }
+                return false
+            }
+            if sortedCourses.isEmpty {
                 BSEmptyState(icon: "book", title: viewModel.courseSearchText.isEmpty ? "No Courses" : "No Results", subtitle: viewModel.courseSearchText.isEmpty ? "No active courses found in your Brightspace account." : "No courses match \"\(viewModel.courseSearchText)\"")
             } else {
                 HStack {
-                    Text("\(courses.count) Active Course\(courses.count == 1 ? "" : "s")")
+                    Text("\(sortedCourses.count) Active Course\(sortedCourses.count == 1 ? "" : "s")")
                         .font(.subheadline.bold())
                     Spacer()
+                    if !viewModel.pinnedCourseIds.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8))
+                            Text("\(viewModel.pinnedCourseIds.count) pinned")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(.orange)
+                    }
                 }
 
-                ForEach(courses, id: \.orgUnit.id) { enrollment in
+                ForEach(sortedCourses, id: \.orgUnit.id) { enrollment in
                     NavigationLink(value: enrollment.orgUnit.id) {
-                        BSCourseCardView(enrollment: enrollment, viewModel: viewModel)
+                        BSCourseCardView(enrollment: enrollment, viewModel: viewModel, isPinned: viewModel.isPinned(enrollment.orgUnit.id))
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            viewModel.togglePinned(enrollment.orgUnit.id)
+                        } label: {
+                            Label(viewModel.isPinned(enrollment.orgUnit.id) ? "Unpin" : "Pin to Top", systemImage: viewModel.isPinned(enrollment.orgUnit.id) ? "pin.slash" : "pin.fill")
+                        }
+                        if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                           let url = URL(string: "\(baseURL)/d2l/home/\(enrollment.orgUnit.id)") {
+                            Link(destination: url) {
+                                Label("Open in Browser", systemImage: "safari")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3124,6 +3348,7 @@ struct BrightspaceView: View {
 private struct BSCourseCardView: View {
     let enrollment: BSMyEnrollment
     let viewModel: BrightspaceViewModel
+    var isPinned: Bool = false
 
     private let courseColors: [Color] = [.blue, .green, .purple, .orange, .teal, .indigo, .pink, .mint]
 
@@ -3150,16 +3375,26 @@ private struct BSCourseCardView: View {
                 )
                 .frame(height: 56)
                 .overlay(alignment: .topTrailing) {
-                    if let avg = gradeAvg {
-                        Text("\(Int(avg))%")
-                            .font(.system(size: 13, weight: .heavy).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial)
-                            .clipShape(Capsule())
-                            .padding(8)
+                    HStack(spacing: 6) {
+                        if isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(.ultraThinMaterial)
+                                .clipShape(Circle())
+                        }
+                        if let avg = gradeAvg {
+                            Text("\(Int(avg))%")
+                                .font(.system(size: 13, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.ultraThinMaterial)
+                                .clipShape(Capsule())
+                        }
                     }
+                    .padding(8)
                 }
 
                 HStack(spacing: 6) {

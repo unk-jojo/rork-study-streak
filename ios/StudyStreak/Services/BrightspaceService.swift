@@ -612,6 +612,25 @@ class BrightspaceService: NSObject {
         return try JSONDecoder().decode([BSCalendarEvent].self, from: data)
     }
 
+    func fetchQuizzes(orgUnitId: Int) async throws -> [BSQuiz] {
+        guard let baseURL = institutionBaseURL else {
+            throw BrightspaceError.missingConfiguration
+        }
+
+        let urlString = "\(baseURL)/d2l/api/le/\(detectedAPIVersion)/\(orgUnitId)/quizzes/"
+        let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+
+        guard httpResponse.statusCode == 200 else { return [] }
+
+        if let quizList = try? JSONDecoder().decode([BSQuiz].self, from: data) {
+            return quizList
+        }
+        if let wrapper = try? JSONDecoder().decode(BSQuizListResponse.self, from: data) {
+            return wrapper.objects ?? []
+        }
+        return []
+    }
+
     func validateConnection() async -> Bool {
         guard let baseURL = institutionBaseURL else { return false }
 

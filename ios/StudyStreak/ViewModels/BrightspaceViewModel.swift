@@ -11,6 +11,7 @@ class BrightspaceViewModel {
     var contentModules: [Int: [BSContentModule]] = [:]
     var discussionForums: [Int: [BSDiscussionForum]] = [:]
     var calendarEvents: [Int: [BSCalendarEvent]] = [:]
+    var quizzes: [Int: [BSQuiz]] = [:]
 
     var isSignedIn: Bool = false
     var isLoading: Bool = false
@@ -47,6 +48,9 @@ class BrightspaceViewModel {
     var previousGradeValues: [Int: [BSGradeValue]] = [:]
     var newGradeCount: Int = 0
     var gradeChanges: [(courseName: String, itemName: String, oldPct: Double?, newPct: Double)] = []
+    var pinnedCourseIds: Set<Int> = []
+    var gradeGoals: [Int: Double] = [:]
+    var assignmentReminders: [Int: Date] = [:]
 
     enum UpcomingFilter: String, CaseIterable {
         case all = "All"
@@ -71,6 +75,8 @@ class BrightspaceViewModel {
     private var sessionExpiredHandled = false
 
     private let recentSchoolsKey = "bs_recent_schools"
+    private let pinnedCoursesKey = "bs_pinned_courses"
+    private let gradeGoalsKey = "bs_grade_goals"
 
     init() {
         isSignedIn = service.isSignedIn
@@ -78,6 +84,8 @@ class BrightspaceViewModel {
         institutionURL = service.savedInstitutionURL ?? ""
         clientId = service.savedClientId ?? ""
         loadRecentSchools()
+        loadPinnedCourses()
+        loadGradeGoals()
         if isSignedIn {
             service.restoreSavedCookies()
         }
@@ -263,6 +271,7 @@ class BrightspaceViewModel {
         contentModules = [:]
         discussionForums = [:]
         calendarEvents = [:]
+        quizzes = [:]
         userProfile = nil
         signInError = nil
         errorMessage = nil
@@ -330,7 +339,7 @@ class BrightspaceViewModel {
         let courses = activeCourses
         guard !courses.isEmpty else { return }
 
-        let totalTasks = courses.count * 6
+        let totalTasks = courses.count * 7
         var completedTasks = 0
 
         let maxConcurrent = 3
@@ -370,6 +379,11 @@ class BrightspaceViewModel {
                     }
                     group.addTask {
                         await self.loadDiscussionForums(for: orgId)
+                        completedTasks += 1
+                        self.syncProgress = Double(completedTasks) / Double(totalTasks)
+                    }
+                    group.addTask {
+                        await self.loadQuizzes(for: orgId)
                         completedTasks += 1
                         self.syncProgress = Double(completedTasks) / Double(totalTasks)
                     }
@@ -711,6 +725,138 @@ class BrightspaceViewModel {
                 calendarEvents[orgUnitId] = calendarEvents[orgUnitId] ?? []
             }
         }
+    }
+
+    func loadQuizzes(for orgUnitId: Int) async {
+        guard !sessionExpiredHandled else { return }
+        do {
+            let items = try await service.fetchQuizzes(orgUnitId: orgUnitId)
+            quizzes[orgUnitId] = items
+        } catch let error as BrightspaceError where error.isSessionError {
+            handleSessionExpiry()
+        } catch {
+            quizzes[orgUnitId] = quizzes[orgUnitId] ?? []
+        }
+    }
+
+    func quizzesForCourse(_ orgUnitId: Int) -> [BSQuiz] {
+        quizzes[orgUnitId] ?? []
+    }
+
+    var totalQuizCount: Int {
+        quizzes.values.reduce(0) { $0 + $1.count }
+    }
+
+    var upcomingQuizzes: [(enrollment: BSMyEnrollment, quiz: BSQuiz)] {
+        let now = Date()
+        var result: [(enrollment: BSMyEnrollment, quiz: BSQuiz)] = []
+        for enrollment in activeCourses {
+            let courseQuizzes = quizzesForCourse(enrollment.orgUnit.id)
+            for quiz in courseQuizzes {
+                if let due = quiz.dueAsDate, due > now {
+                    result.append((enrollment: enrollment, quiz: quiz))
+                }
+            }
+        }
+        return result.sorted { ($0.quiz.dueAsDate ?? .distantFuture) < ($1.quiz.dueAsDate ?? .distantFuture) }
+    }
+
+    var upcomingQuizCount: Int {
+        upcomingQuizzes.count
+    }
+
+    // MARK: - Pinned Courses
+
+    func isPinned(_ orgUnitId: Int) -> Bool {
+        pinnedCourseIds.contains(orgUnitId)
+    }
+
+    func togglePinned(_ orgUnitId: Int) {
+        if pinnedCourseIds.contains(orgUnitId) {
+            pinnedCourseIds.remove(orgUnitId)
+        } else {
+            pinnedCourseIds.insert(orgUnitId)
+        }
+        savePinnedCourses()
+    }
+
+    private func savePinnedCourses() {
+        let ids = pinnedCourseIds.map { String($0) }.joined(separator: ",")
+        DatabaseService.shared.setString(ids, forKey: pinnedCoursesKey)
+    }
+
+    private func loadPinnedCourses() {
+        guard let stored = DatabaseService.shared.getString(forKey: pinnedCoursesKey), !stored.isEmpty else { return }
+        pinnedCourseIds = Set(stored.components(separatedBy: ",").compactMap { Int($0) })
+    }
+
+    var sortedActiveCourses: [BSMyEnrollment] {
+        let courses = activeCourses
+        let pinned = courses.filter { pinnedCourseIds.contains($0.orgUnit.id) }
+        let unpinned = courses.filter { !pinnedCourseIds.contains($0.orgUnit.id) }
+        return pinned + unpinned
+    }
+
+    // MARK: - Grade Goals
+
+    func gradeGoal(for orgUnitId: Int) -> Double? {
+        gradeGoals[orgUnitId]
+    }
+
+    func setGradeGoal(_ target: Double, for orgUnitId: Int) {
+        gradeGoals[orgUnitId] = target
+        saveGradeGoals()
+    }
+
+    func removeGradeGoal(for orgUnitId: Int) {
+        gradeGoals.removeValue(forKey: orgUnitId)
+        saveGradeGoals()
+    }
+
+    private func saveGradeGoals() {
+        let pairs = gradeGoals.map { "\($0.key):\($0.value)" }.joined(separator: ",")
+        DatabaseService.shared.setString(pairs, forKey: gradeGoalsKey)
+    }
+
+    private func loadGradeGoals() {
+        guard let stored = DatabaseService.shared.getString(forKey: gradeGoalsKey), !stored.isEmpty else { return }
+        for pair in stored.components(separatedBy: ",") {
+            let parts = pair.components(separatedBy: ":")
+            guard parts.count == 2, let id = Int(parts[0]), let val = Double(parts[1]) else { continue }
+            gradeGoals[id] = val
+        }
+    }
+
+    var coursesNeedingAttention: [(enrollment: BSMyEnrollment, current: Double, goal: Double)] {
+        activeCourses.compactMap { enrollment in
+            guard let goal = gradeGoals[enrollment.orgUnit.id],
+                  let current = courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+            guard current < goal else { return nil }
+            return (enrollment: enrollment, current: current, goal: goal)
+        }.sorted { ($0.goal - $0.current) > ($1.goal - $1.current) }
+    }
+
+    var coursesOnTrack: [(enrollment: BSMyEnrollment, current: Double, goal: Double)] {
+        activeCourses.compactMap { enrollment in
+            guard let goal = gradeGoals[enrollment.orgUnit.id],
+                  let current = courseGradeAverage(for: enrollment.orgUnit.id) else { return nil }
+            guard current >= goal else { return nil }
+            return (enrollment: enrollment, current: current, goal: goal)
+        }
+    }
+
+    // MARK: - Assignment Reminders
+
+    func scheduleReminder(for folderId: Int, at date: Date) {
+        assignmentReminders[folderId] = date
+    }
+
+    func hasReminder(for folderId: Int) -> Bool {
+        assignmentReminders[folderId] != nil
+    }
+
+    func removeReminder(for folderId: Int) {
+        assignmentReminders.removeValue(forKey: folderId)
     }
 
     var sortedNewsItems: [(enrollment: BSMyEnrollment, news: BSNewsItem)] {
