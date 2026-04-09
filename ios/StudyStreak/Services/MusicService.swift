@@ -49,7 +49,7 @@ class MusicService {
     func configureAudioSessionForAppleMusic() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
             try session.setActive(true, options: [])
         } catch {
             lastPlaybackError = "Audio session error: \(error.localizedDescription)"
@@ -195,7 +195,7 @@ class MusicService {
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
             try await player.prepareToPlay()
             try await player.play()
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(300))
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
@@ -734,7 +734,7 @@ class MusicService {
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
             try await player.prepareToPlay()
             try await player.play()
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(300))
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
@@ -1399,10 +1399,13 @@ class MusicService {
             player.queue = [song]
             try await player.prepareToPlay()
             try await player.play()
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(300))
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
+        } catch let error as MusicKit.MusicTokenRequestError {
+            lastPlaybackError = "Apple Music authorization expired. Please re-authorize in Settings."
+            _ = error
         } catch {
             lastPlaybackError = mapPlaybackError(error)
         }
@@ -1410,14 +1413,22 @@ class MusicService {
 
     func mapPlaybackError(_ error: Error) -> String {
         let desc = error.localizedDescription.lowercased()
+        let nsError = error as NSError
+        if nsError.domain == "MPMusicPlayerControllerErrorDomain" || nsError.domain == "MusicKit.MusicPlayer" {
+            if nsError.code == 6 || desc.contains("subscription") || desc.contains("not subscribed") {
+                return "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
+            }
+        }
         if desc.contains("subscription") || desc.contains("not subscribed") {
             return "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
-        } else if desc.contains("network") || desc.contains("connection") {
+        } else if desc.contains("network") || desc.contains("connection") || desc.contains("timed out") {
             return "No internet connection. Check your network and try again."
-        } else if desc.contains("not authorized") || desc.contains("permission") {
+        } else if desc.contains("not authorized") || desc.contains("permission") || desc.contains("denied") {
             return "Music access not authorized. Enable it in Settings > Privacy > Media & Apple Music."
         } else if desc.contains("queue") || desc.contains("empty") {
             return "Unable to load tracks. Try again."
+        } else if desc.contains("token") {
+            return "Apple Music authorization expired. Please re-authorize access."
         }
         return "Playback failed: \(error.localizedDescription)"
     }

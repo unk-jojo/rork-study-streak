@@ -143,8 +143,10 @@ struct MusicView: View {
             }
             .task {
                 if viewModel.isAppleMusicAuthorized {
-                    await viewModel.loadAppleMusicRecommendations()
-                    await viewModel.loadAppleMusicLibrary()
+                    await viewModel.checkSubscription()
+                    async let recs: () = viewModel.loadAppleMusicRecommendations()
+                    async let lib: () = viewModel.loadAppleMusicLibrary()
+                    _ = await (recs, lib)
                 }
                 if viewModel.spotifyAuth.isAuthenticated {
                     await viewModel.loadUserSpotifyData()

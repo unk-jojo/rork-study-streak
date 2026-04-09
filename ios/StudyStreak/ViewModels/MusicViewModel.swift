@@ -211,8 +211,15 @@ class MusicViewModel {
             preferredService = service
         }
 
+        if isAppleMusicAuthorized {
+            Task { [weak self] in
+                await self?.checkSubscription()
+            }
+        }
+
         musicService.onPlaybackStatusChanged = { [weak self] status in
             guard let self else { return }
+            guard !self.isUsingSpotifyConnect else { return }
             guard self.spotifyPreviewPlayer.currentTrackID == nil else { return }
 
             let nowPlaying = status == .playing
@@ -235,6 +242,7 @@ class MusicViewModel {
 
         musicService.onQueueEntryChanged = { [weak self] in
             guard let self else { return }
+            guard !self.isUsingSpotifyConnect else { return }
             guard self.spotifyPreviewPlayer.currentTrackID == nil else { return }
             guard self.isPlayingMusic else { return }
             self.syncFromAppleMusicPlayer()
@@ -525,11 +533,7 @@ class MusicViewModel {
         }
 
         playbackError = nil
-        let player = ApplicationMusicPlayer.shared
-        player.pause()
-        player.queue.entries = []
-        musicService.stopProgressTracking()
-        musicService.appleMusicPlaybackStatus = .stopped
+        stopAppleMusicPlayer()
 
         currentTrackTitle = track.title
         currentArtistName = track.artist
@@ -611,11 +615,7 @@ class MusicViewModel {
         }
 
         playbackError = nil
-        let player = ApplicationMusicPlayer.shared
-        player.pause()
-        player.queue.entries = []
-        musicService.stopProgressTracking()
-        musicService.appleMusicPlaybackStatus = .stopped
+        stopAppleMusicPlayer()
         spotifyPreviewPlayer.stop()
 
         currentTrackTitle = playlist.name
@@ -682,15 +682,19 @@ class MusicViewModel {
         playSpotifyTrackDirectly(prevTrack)
     }
 
+    private func stopAppleMusicPlayer() {
+        let player = ApplicationMusicPlayer.shared
+        if player.state.playbackStatus == .playing || player.state.playbackStatus == .paused {
+            player.pause()
+        }
+        player.queue.entries = []
+        musicService.stopProgressTracking()
+        musicService.appleMusicPlaybackStatus = .stopped
+    }
+
     private func playSpotifyTrackDirectly(_ track: SpotifyTrackResult) {
         playbackError = nil
-        let player = ApplicationMusicPlayer.shared
-        if player.state.playbackStatus == .playing {
-            player.pause()
-            player.queue.entries = []
-            musicService.stopProgressTracking()
-            musicService.appleMusicPlaybackStatus = .stopped
-        }
+        stopAppleMusicPlayer()
 
         currentTrackTitle = track.title
         currentArtistName = track.artist
@@ -804,10 +808,11 @@ class MusicViewModel {
             player.pause()
             isPlayingMusic = false
             musicService.stopProgressTracking()
-        } else if player.queue.entries.isEmpty == false {
+        } else if !player.queue.entries.isEmpty {
             Task {
                 do {
                     musicService.configureAudioSessionForAppleMusic()
+                    try await player.prepareToPlay()
                     try await player.play()
                     isPlayingMusic = true
                     musicService.startProgressTracking()
@@ -822,16 +827,14 @@ class MusicViewModel {
 
     func stopPlayback() {
         if isUsingSpotifyConnect {
-            Task { _ = await musicService.pauseSpotifyConnect() }
+            let service = musicService
+            Task { _ = await service.pauseSpotifyConnect() }
         }
         stopSpotifyConnect()
         spotifyPreviewPlayer.stop()
         spotifyQueue = []
         spotifyQueueIndex = -1
-        let player = ApplicationMusicPlayer.shared
-        player.pause()
-        player.queue.entries = []
-        musicService.stopProgressTracking()
+        stopAppleMusicPlayer()
         isPlayingMusic = false
         currentTrackTitle = ""
         currentArtistName = ""
@@ -1084,13 +1087,15 @@ class MusicViewModel {
     }
 
     private func stopSpotifyAndPrepareAppleMusic() {
+        spotifyPreviewPlayer.stop()
         if isUsingSpotifyConnect {
-            Task { _ = await musicService.pauseSpotifyConnect() }
+            let service = musicService
+            Task { _ = await service.pauseSpotifyConnect() }
         }
         stopSpotifyConnect()
-        spotifyPreviewPlayer.stop()
         spotifyQueue = []
         spotifyQueueIndex = -1
+        musicService.configureAudioSessionForAppleMusic()
     }
 
     private func syncFromAppleMusicPlayer() {
