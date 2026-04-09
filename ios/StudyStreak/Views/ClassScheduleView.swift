@@ -16,7 +16,7 @@ struct ClassScheduleView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 24) {
                     segmentControl
                     if selectedSegment == 0 {
                         scheduleContent
@@ -117,6 +117,7 @@ struct ClassScheduleView: View {
             if viewModel.classesForSelectedDay.isEmpty {
                 emptyScheduleState
             } else {
+                currentClassBanner
                 daySummaryBar
                 timelineView
                 studySuggestionsSection
@@ -133,30 +134,33 @@ struct ClassScheduleView: View {
             ForEach(Weekday.allCases) { day in
                 let isToday = day == todayWeekday
                 let isSelected = viewModel.selectedDay == day
-                let hasClasses = !viewModel.classes.filter({ $0.days.contains(day) }).isEmpty
+                let classCount = viewModel.classes.filter({ $0.days.contains(day) }).count
 
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
                         viewModel.selectedDay = day
                     }
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 5) {
                         Text(day.initial)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(isSelected ? .white : .secondary)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
 
                         Text(dayNumberFor(day: day, referenceDate: today, calendar: calendar))
-                            .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                            .font(.system(size: 15, weight: isSelected ? .bold : .semibold))
                             .foregroundStyle(isSelected ? .white : isToday ? .accentColor : .primary)
 
-                        if hasClasses && !isSelected {
-                            Circle()
-                                .fill(Color.accentColor.opacity(0.5))
-                                .frame(width: 4, height: 4)
+                        if classCount > 0 && !isSelected {
+                            HStack(spacing: 2) {
+                                ForEach(0..<min(classCount, 3), id: \.self) { _ in
+                                    Circle()
+                                        .fill(Color.accentColor.opacity(0.6))
+                                        .frame(width: 4, height: 4)
+                                }
+                            }
+                            .frame(height: 4)
                         } else {
-                            Circle()
-                                .fill(.clear)
-                                .frame(width: 4, height: 4)
+                            Spacer().frame(height: 4)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -185,45 +189,134 @@ struct ClassScheduleView: View {
         return targetDate.formatted(.dateTime.day())
     }
 
+    // MARK: - Current Class Banner
+
+    private var currentClassBanner: some View {
+        let isToday = viewModel.selectedDay == Weekday.current()
+        let classes = viewModel.classesForSelectedDay
+
+        return Group {
+            if isToday, let active = classes.first(where: { classStatus($0, isToday: true) == .active }) {
+                let accent = Color.fromName(active.colorName)
+                let cal = Calendar.current
+                let nowMins = cal.component(.hour, from: currentTime) * 60 + cal.component(.minute, from: currentTime)
+                let startMins = cal.component(.hour, from: active.startTime) * 60 + cal.component(.minute, from: active.startTime)
+                let endMins = cal.component(.hour, from: active.endTime) * 60 + cal.component(.minute, from: active.endTime)
+                let progress = endMins > startMins ? Double(nowMins - startMins) / Double(endMins - startMins) : 0
+                let remaining = max(endMins - nowMins, 0)
+
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        Image(systemName: active.iconName)
+                            .font(.title2)
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.2))
+                            .clipShape(.rect(cornerRadius: 12))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("IN PROGRESS")
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(.white.opacity(0.8))
+                                Circle()
+                                    .fill(.white)
+                                    .frame(width: 5, height: 5)
+                                    .opacity(0.8)
+                            }
+                            Text(active.name)
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                        }
+
+                        Spacer()
+
+                        VStack(spacing: 2) {
+                            Text("\(remaining)")
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("min left")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(.white.opacity(0.2))
+                            Capsule()
+                                .fill(.white.opacity(0.9))
+                                .frame(width: geo.size.width * min(max(progress, 0.02), 1))
+                        }
+                    }
+                    .frame(height: 4)
+                    .clipShape(Capsule())
+
+                    HStack {
+                        if !active.location.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "mappin")
+                                    .font(.system(size: 9))
+                                Text(active.location)
+                                    .font(.caption)
+                            }
+                            .foregroundStyle(.white.opacity(0.7))
+                        }
+                        Spacer()
+                        Text("Ends at \(active.endTimeString)")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                .padding(16)
+                .background(accent.gradient)
+                .clipShape(.rect(cornerRadius: 16))
+            }
+        }
+    }
+
     private var daySummaryBar: some View {
         let classes = viewModel.classesForSelectedDay
         let totalMinutes = classes.reduce(0) { $0 + $1.durationMinutes }
         let hours = totalMinutes / 60
         let mins = totalMinutes % 60
+        let isToday = viewModel.selectedDay == Weekday.current()
 
-        return HStack(spacing: 16) {
-            HStack(spacing: 6) {
-                Image(systemName: "book.closed.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                Text("\(classes.count) class\(classes.count == 1 ? "" : "es")")
-                    .font(.caption.weight(.medium))
-            }
+        return HStack(spacing: 0) {
+            summaryPill(icon: "book.closed.fill", color: .blue, value: "\(classes.count)", label: classes.count == 1 ? "class" : "classes")
 
-            HStack(spacing: 6) {
-                Image(systemName: "clock.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                Text(hours > 0 ? "\(hours)h \(mins)m" : "\(mins) min")
-                    .font(.caption.weight(.medium))
-            }
+            Divider().frame(height: 24).padding(.horizontal, 8)
 
-            if let first = classes.first, let last = classes.last {
-                HStack(spacing: 6) {
-                    Image(systemName: "sunrise.fill")
-                        .font(.caption)
-                        .foregroundStyle(.yellow)
-                    Text("\(first.startTimeString) – \(last.endTimeString)")
-                        .font(.caption.weight(.medium))
-                }
+            summaryPill(icon: "clock.fill", color: .orange, value: hours > 0 ? "\(hours)h \(mins)m" : "\(mins)m", label: "total")
+
+            Divider().frame(height: 24).padding(.horizontal, 8)
+
+            if let first = classes.first {
+                summaryPill(icon: isToday ? "sunrise.fill" : "calendar", color: .yellow, value: first.startTimeString, label: "starts")
             }
 
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func summaryPill(icon: String, color: Color, value: String, label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption2)
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value)
+                    .font(.caption.weight(.bold))
+                Text(label)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     // MARK: - Timeline View
@@ -238,13 +331,18 @@ struct ClassScheduleView: View {
                     .font(.title3.bold())
                 Spacer()
                 if isToday {
-                    Text(currentTime.formatted(date: .omitted, time: .shortened))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.1))
-                        .clipShape(Capsule())
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 6, height: 6)
+                        Text(currentTime.formatted(date: .omitted, time: .shortened))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.green.opacity(0.1))
+                    .clipShape(Capsule())
                 }
             }
             .padding(.bottom, 16)
@@ -292,91 +390,117 @@ struct ClassScheduleView: View {
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 0) {
-                    Circle()
-                        .fill(status == .active ? accent : status == .past ? accent.opacity(0.4) : accent.opacity(0.7))
-                        .frame(width: 12, height: 12)
-                        .overlay {
-                            if status == .active {
-                                Circle()
-                                    .stroke(accent.opacity(0.3), lineWidth: 3)
-                                    .frame(width: 20, height: 20)
-                            }
+                    ZStack {
+                        Circle()
+                            .fill(status == .active ? accent : status == .past ? accent.opacity(0.3) : accent.opacity(0.7))
+                            .frame(width: 12, height: 12)
+
+                        if status == .active {
+                            Circle()
+                                .stroke(accent.opacity(0.3), lineWidth: 3)
+                                .frame(width: 22, height: 22)
                         }
+                    }
+                    .frame(width: 22, height: 22)
 
                     if !isLast || gapAfter != nil {
                         Rectangle()
-                            .fill(accent.opacity(status == .past ? 0.2 : 0.15))
+                            .fill(accent.opacity(status == .past ? 0.15 : 0.12))
                             .frame(width: 2)
                             .frame(maxHeight: .infinity)
                     }
                 }
-                .frame(width: 20)
+                .frame(width: 22)
 
                 VStack(spacing: 0) {
                     Button {
                         editingClass = classPeriod
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 8) {
-                                    Text(classPeriod.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(status == .past ? .secondary : .primary)
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Text(classPeriod.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(status == .past ? .secondary : .primary)
 
-                                    if status == .active {
-                                        Text("NOW")
-                                            .font(.system(size: 9, weight: .heavy))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(accent.gradient)
-                                            .clipShape(Capsule())
-                                    }
-                                }
-
-                                HStack(spacing: 4) {
-                                    Image(systemName: "clock")
-                                        .font(.system(size: 10))
-                                    Text("\(classPeriod.startTimeString) – \(classPeriod.endTimeString)")
-                                        .font(.caption)
-                                    Text("·")
-                                    Text("\(classPeriod.durationMinutes) min")
-                                        .font(.caption)
-                                }
-                                .foregroundStyle(.secondary)
-
-                                HStack(spacing: 12) {
-                                    if !classPeriod.location.isEmpty {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "mappin")
-                                                .font(.system(size: 9))
-                                            Text(classPeriod.location)
-                                                .font(.caption)
+                                        if status == .active {
+                                            Text("NOW")
+                                                .font(.system(size: 9, weight: .heavy))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(accent.gradient)
+                                                .clipShape(Capsule())
                                         }
-                                        .foregroundStyle(.secondary)
                                     }
-                                    if !classPeriod.teacher.isEmpty {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "person")
-                                                .font(.system(size: 9))
-                                            Text(classPeriod.teacher)
-                                                .font(.caption)
+
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "clock")
+                                            .font(.system(size: 10))
+                                        Text("\(classPeriod.startTimeString) – \(classPeriod.endTimeString)")
+                                            .font(.caption)
+                                        Text("·")
+                                        Text("\(classPeriod.durationMinutes) min")
+                                            .font(.caption)
+                                    }
+                                    .foregroundStyle(.secondary)
+
+                                    HStack(spacing: 12) {
+                                        if !classPeriod.location.isEmpty {
+                                            HStack(spacing: 3) {
+                                                Image(systemName: "mappin")
+                                                    .font(.system(size: 9))
+                                                Text(classPeriod.location)
+                                                    .font(.caption)
+                                            }
+                                            .foregroundStyle(.secondary)
                                         }
-                                        .foregroundStyle(.secondary)
+                                        if !classPeriod.teacher.isEmpty {
+                                            HStack(spacing: 3) {
+                                                Image(systemName: "person")
+                                                    .font(.system(size: 9))
+                                                Text(classPeriod.teacher)
+                                                    .font(.caption)
+                                            }
+                                            .foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
+
+                                Spacer()
+
+                                Image(systemName: classPeriod.iconName)
+                                    .font(.body)
+                                    .foregroundStyle(status == .past ? accent.opacity(0.5) : accent)
+                                    .frame(width: 40, height: 40)
+                                    .background(accent.opacity(status == .past ? 0.06 : 0.12))
+                                    .clipShape(.rect(cornerRadius: 10))
                             }
+                            .padding(14)
 
-                            Spacer()
+                            if status == .active {
+                                let cal = Calendar.current
+                                let nowMins = cal.component(.hour, from: currentTime) * 60 + cal.component(.minute, from: currentTime)
+                                let startMins = cal.component(.hour, from: classPeriod.startTime) * 60 + cal.component(.minute, from: classPeriod.startTime)
+                                let endMins = cal.component(.hour, from: classPeriod.endTime) * 60 + cal.component(.minute, from: classPeriod.endTime)
+                                let progress = endMins > startMins ? Double(nowMins - startMins) / Double(endMins - startMins) : 0
 
-                            Image(systemName: classPeriod.iconName)
-                                .font(.body)
-                                .foregroundStyle(status == .past ? accent.opacity(0.5) : accent)
-                                .frame(width: 38, height: 38)
-                                .background(accent.opacity(status == .past ? 0.06 : 0.12))
-                                .clipShape(.rect(cornerRadius: 10))
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(accent.opacity(0.12))
+                                        Capsule()
+                                            .fill(accent.gradient)
+                                            .frame(width: geo.size.width * min(max(progress, 0.02), 1))
+                                    }
+                                }
+                                .frame(height: 3)
+                                .clipShape(Capsule())
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 10)
+                            }
                         }
-                        .padding(14)
                         .background(
                             status == .active
                                 ? AnyShapeStyle(accent.opacity(0.06))
@@ -409,10 +533,14 @@ struct ClassScheduleView: View {
                             Rectangle()
                                 .fill(Color(.separator))
                                 .frame(height: 0.5)
-                            Text("\(gap) min break")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .fixedSize()
+                            HStack(spacing: 4) {
+                                Image(systemName: gap >= 30 ? "cup.and.saucer.fill" : "pause.circle")
+                                    .font(.system(size: 8))
+                                Text("\(gap) min break")
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
                             Rectangle()
                                 .fill(Color(.separator))
                                 .frame(height: 0.5)
@@ -561,18 +689,30 @@ struct ClassScheduleView: View {
         }()
 
         return VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(spacing: 2) {
+                    Text("\(exam.daysUntil)")
+                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .foregroundStyle(urgencyColor)
+                    Text(exam.daysUntil == 1 ? "day" : "days")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(width: 64, height: 64)
+                .background(urgencyColor.opacity(0.1))
+                .clipShape(.rect(cornerRadius: 16))
+
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: exam.urgencyLevel.icon)
                             .font(.caption.weight(.semibold))
                         Text("NEXT EXAM")
-                            .font(.caption.weight(.heavy))
+                            .font(.system(size: 10, weight: .heavy))
                     }
                     .foregroundStyle(urgencyColor)
 
                     Text(exam.title)
-                        .font(.title3.weight(.bold))
+                        .font(.headline)
                         .lineLimit(2)
 
                     if !exam.subjectName.isEmpty {
@@ -583,52 +723,42 @@ struct ClassScheduleView: View {
                 }
 
                 Spacer()
-
-                VStack(spacing: 2) {
-                    Text("\(exam.daysUntil)")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .foregroundStyle(urgencyColor)
-                    Text(exam.daysUntil == 1 ? "day" : "days")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 60, height: 60)
-                .background(urgencyColor.opacity(0.1))
-                .clipShape(.rect(cornerRadius: 14))
             }
 
-            Divider()
-                .padding(.vertical, 12)
+            if exam.preparationProgress > 0 || !exam.location.isEmpty || exam.isReminderSet {
+                Divider()
+                    .padding(.vertical, 12)
 
-            HStack(spacing: 20) {
-                if !exam.location.isEmpty {
+                HStack(spacing: 16) {
+                    if !exam.location.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "mappin")
+                                .font(.system(size: 10))
+                            Text(exam.location)
+                                .font(.caption)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+
                     HStack(spacing: 4) {
-                        Image(systemName: "mappin")
+                        Image(systemName: "calendar")
                             .font(.system(size: 10))
-                        Text(exam.location)
+                        Text(exam.date.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
-                }
 
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 10))
-                    Text(exam.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption)
-                }
-                .foregroundStyle(.secondary)
+                    Spacer()
 
-                Spacer()
-
-                if exam.isReminderSet {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bell.fill")
-                            .font(.system(size: 9))
-                        Text("On")
-                            .font(.caption2.weight(.medium))
+                    if exam.isReminderSet {
+                        HStack(spacing: 3) {
+                            Image(systemName: "bell.fill")
+                                .font(.system(size: 9))
+                            Text("On")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(.orange)
                     }
-                    .foregroundStyle(.orange)
                 }
             }
 
@@ -701,19 +831,24 @@ struct ClassScheduleView: View {
                 .font(.title3.bold())
 
             ForEach(viewModel.upcomingExams) { exam in
-                examCard(exam)
-                    .contextMenu {
-                        Button {
-                            editingExam = exam
-                        } label: {
-                            Label("Edit", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            viewModel.deleteExam(exam)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                Button {
+                    editingExam = exam
+                } label: {
+                    examCard(exam)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        editingExam = exam
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
                     }
+                    Button(role: .destructive) {
+                        viewModel.deleteExam(exam)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
             }
         }
     }
@@ -742,9 +877,9 @@ struct ClassScheduleView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 48, height: 48)
+            .frame(width: 50, height: 50)
             .background(urgencyColor.opacity(isPast ? 0.05 : 0.08))
-            .clipShape(.rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(exam.title)
