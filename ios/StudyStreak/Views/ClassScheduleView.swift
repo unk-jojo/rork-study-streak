@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 struct ClassScheduleView: View {
     @State private var viewModel = ClassScheduleViewModel()
@@ -8,11 +9,14 @@ struct ClassScheduleView: View {
     @State private var editingExam: Exam?
     @State private var selectedSegment: Int = 0
     @State private var showImportSheet: Bool = false
+    @State private var currentTime: Date = Date()
+
+    private let timer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
+                VStack(spacing: 20) {
                     segmentControl
                     if selectedSegment == 0 {
                         scheduleContent
@@ -69,6 +73,9 @@ struct ClassScheduleView: View {
             .onAppear {
                 viewModel.requestNotificationPermission()
             }
+            .onReceive(timer) { time in
+                currentTime = time
+            }
         }
     }
 
@@ -102,91 +109,288 @@ struct ClassScheduleView: View {
         .padding(2)
     }
 
+    // MARK: - Schedule Content
+
     private var scheduleContent: some View {
         VStack(spacing: 20) {
-            daySelector
+            weekStrip
             if viewModel.classesForSelectedDay.isEmpty {
                 emptyScheduleState
             } else {
-                todayTimeline
+                daySummaryBar
+                timelineView
                 studySuggestionsSection
             }
         }
     }
 
-    private var daySelector: some View {
-        HStack(spacing: 6) {
+    private var weekStrip: some View {
+        let calendar = Calendar.current
+        let today = Date()
+        let todayWeekday = Weekday.current()
+
+        return HStack(spacing: 4) {
             ForEach(Weekday.allCases) { day in
+                let isToday = day == todayWeekday
+                let isSelected = viewModel.selectedDay == day
+                let hasClasses = !viewModel.classes.filter({ $0.days.contains(day) }).isEmpty
+
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
                         viewModel.selectedDay = day
                     }
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 6) {
                         Text(day.initial)
-                            .font(.caption2.weight(.bold))
-                        Circle()
-                            .fill(viewModel.selectedDay == day ? Color.accentColor : .clear)
-                            .frame(width: 5, height: 5)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(isSelected ? .white : .secondary)
+
+                        Text(dayNumberFor(day: day, referenceDate: today, calendar: calendar))
+                            .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                            .foregroundStyle(isSelected ? .white : isToday ? .accentColor : .primary)
+
+                        if hasClasses && !isSelected {
+                            Circle()
+                                .fill(Color.accentColor.opacity(0.5))
+                                .frame(width: 4, height: 4)
+                        } else {
+                            Circle()
+                                .fill(.clear)
+                                .frame(width: 4, height: 4)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(
-                        viewModel.selectedDay == day
-                            ? Color.accentColor.opacity(0.12)
-                            : Color(.tertiarySystemFill)
+                        isSelected
+                            ? AnyShapeStyle(Color.blue.gradient)
+                            : isToday
+                                ? AnyShapeStyle(Color.blue.opacity(0.08))
+                                : AnyShapeStyle(Color(.tertiarySystemFill))
                     )
-                    .clipShape(.rect(cornerRadius: 10))
+                    .clipShape(.rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: isSelected)
             }
         }
     }
 
-    private var emptyScheduleState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "calendar.badge.plus")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-                .symbolEffect(.pulse)
-            Text("No classes on \(viewModel.selectedDay.shortName)")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Tap + to add your class schedule")
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-            Button {
-                showAddClass = true
-            } label: {
-                Text("Add Class")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.blue)
+    private func dayNumberFor(day: Weekday, referenceDate: Date, calendar: Calendar) -> String {
+        let currentWeekday = Weekday.current()
+        let diff = day.rawValue - currentWeekday.rawValue
+        guard let targetDate = calendar.date(byAdding: .day, value: diff, to: referenceDate) else {
+            return ""
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        return targetDate.formatted(.dateTime.day())
     }
 
-    private var todayTimeline: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var daySummaryBar: some View {
+        let classes = viewModel.classesForSelectedDay
+        let totalMinutes = classes.reduce(0) { $0 + $1.durationMinutes }
+        let hours = totalMinutes / 60
+        let mins = totalMinutes % 60
+
+        return HStack(spacing: 16) {
+            HStack(spacing: 6) {
+                Image(systemName: "book.closed.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                Text("\(classes.count) class\(classes.count == 1 ? "" : "es")")
+                    .font(.caption.weight(.medium))
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text(hours > 0 ? "\(hours)h \(mins)m" : "\(mins) min")
+                    .font(.caption.weight(.medium))
+            }
+
+            if let first = classes.first, let last = classes.last {
+                HStack(spacing: 6) {
+                    Image(systemName: "sunrise.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                    Text("\(first.startTimeString) – \(last.endTimeString)")
+                        .font(.caption.weight(.medium))
+                }
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 12))
+    }
+
+    // MARK: - Timeline View
+
+    private var timelineView: some View {
+        let classes = viewModel.classesForSelectedDay
+        let isToday = viewModel.selectedDay == Weekday.current()
+
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Today's Classes")
+                Text(viewModel.selectedDay.name)
                     .font(.title3.bold())
                 Spacer()
-                Text("\(viewModel.classesForSelectedDay.count) classes")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color(.tertiarySystemFill))
-                    .clipShape(Capsule())
+                if isToday {
+                    Text(currentTime.formatted(date: .omitted, time: .shortened))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.1))
+                        .clipShape(Capsule())
+                }
             }
+            .padding(.bottom, 16)
 
-            ForEach(viewModel.classesForSelectedDay) { classPeriod in
-                classCard(classPeriod)
+            ForEach(Array(classes.enumerated()), id: \.element.id) { index, classPeriod in
+                let status = classStatus(classPeriod, isToday: isToday)
+
+                timelineClassRow(
+                    classPeriod: classPeriod,
+                    status: status,
+                    isFirst: index == 0,
+                    isLast: index == classes.count - 1,
+                    gapAfter: index < classes.count - 1 ? gapMinutes(from: classPeriod, to: classes[index + 1]) : nil
+                )
+            }
+        }
+    }
+
+    private enum ClassTimeStatus {
+        case past
+        case active
+        case upcoming
+    }
+
+    private func classStatus(_ classPeriod: ClassPeriod, isToday: Bool) -> ClassTimeStatus {
+        guard isToday else { return .upcoming }
+        let now = currentTime
+        let cal = Calendar.current
+        let nowMins = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
+        let startMins = cal.component(.hour, from: classPeriod.startTime) * 60 + cal.component(.minute, from: classPeriod.startTime)
+        let endMins = cal.component(.hour, from: classPeriod.endTime) * 60 + cal.component(.minute, from: classPeriod.endTime)
+
+        if nowMins >= startMins && nowMins < endMins { return .active }
+        if nowMins >= endMins { return .past }
+        return .upcoming
+    }
+
+    private func gapMinutes(from a: ClassPeriod, to b: ClassPeriod) -> Int {
+        Int(b.startTime.timeIntervalSince(a.endTime) / 60)
+    }
+
+    private func timelineClassRow(classPeriod: ClassPeriod, status: ClassTimeStatus, isFirst: Bool, isLast: Bool, gapAfter: Int?) -> some View {
+        let accent = Color.fromName(classPeriod.colorName)
+
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(spacing: 0) {
+                    Circle()
+                        .fill(status == .active ? accent : status == .past ? accent.opacity(0.4) : accent.opacity(0.7))
+                        .frame(width: 12, height: 12)
+                        .overlay {
+                            if status == .active {
+                                Circle()
+                                    .stroke(accent.opacity(0.3), lineWidth: 3)
+                                    .frame(width: 20, height: 20)
+                            }
+                        }
+
+                    if !isLast || gapAfter != nil {
+                        Rectangle()
+                            .fill(accent.opacity(status == .past ? 0.2 : 0.15))
+                            .frame(width: 2)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+                .frame(width: 20)
+
+                VStack(spacing: 0) {
+                    Button {
+                        editingClass = classPeriod
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Text(classPeriod.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(status == .past ? .secondary : .primary)
+
+                                    if status == .active {
+                                        Text("NOW")
+                                            .font(.system(size: 9, weight: .heavy))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(accent.gradient)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+
+                                HStack(spacing: 4) {
+                                    Image(systemName: "clock")
+                                        .font(.system(size: 10))
+                                    Text("\(classPeriod.startTimeString) – \(classPeriod.endTimeString)")
+                                        .font(.caption)
+                                    Text("·")
+                                    Text("\(classPeriod.durationMinutes) min")
+                                        .font(.caption)
+                                }
+                                .foregroundStyle(.secondary)
+
+                                HStack(spacing: 12) {
+                                    if !classPeriod.location.isEmpty {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "mappin")
+                                                .font(.system(size: 9))
+                                            Text(classPeriod.location)
+                                                .font(.caption)
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    if !classPeriod.teacher.isEmpty {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "person")
+                                                .font(.system(size: 9))
+                                            Text(classPeriod.teacher)
+                                                .font(.caption)
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+
+                            Spacer()
+
+                            Image(systemName: classPeriod.iconName)
+                                .font(.body)
+                                .foregroundStyle(status == .past ? accent.opacity(0.5) : accent)
+                                .frame(width: 38, height: 38)
+                                .background(accent.opacity(status == .past ? 0.06 : 0.12))
+                                .clipShape(.rect(cornerRadius: 10))
+                        }
+                        .padding(14)
+                        .background(
+                            status == .active
+                                ? AnyShapeStyle(accent.opacity(0.06))
+                                : AnyShapeStyle(Color(.secondarySystemGroupedBackground))
+                        )
+                        .overlay {
+                            if status == .active {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(accent.opacity(0.25), lineWidth: 1)
+                            }
+                        }
+                        .clipShape(.rect(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
                     .contextMenu {
                         Button {
                             editingClass = classPeriod
@@ -199,60 +403,30 @@ struct ClassScheduleView: View {
                             Label("Delete", systemImage: "trash")
                         }
                     }
-            }
-        }
-    }
 
-    private func classCard(_ classPeriod: ClassPeriod) -> some View {
-        let accent = Color.fromName(classPeriod.colorName)
-        return HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(accent)
-                .frame(width: 4)
-                .padding(.vertical, 8)
-
-            HStack(spacing: 14) {
-                VStack(spacing: 2) {
-                    Text(classPeriod.startTimeString)
-                        .font(.caption.weight(.semibold))
-                    Text(classPeriod.endTimeString)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 64)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(classPeriod.name)
-                        .font(.subheadline.weight(.semibold))
-                    HStack(spacing: 12) {
-                        if !classPeriod.location.isEmpty {
-                            Label(classPeriod.location, systemImage: "mappin")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    if let gap = gapAfter, gap > 0 {
+                        HStack(spacing: 6) {
+                            Rectangle()
+                                .fill(Color(.separator))
+                                .frame(height: 0.5)
+                            Text("\(gap) min break")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .fixedSize()
+                            Rectangle()
+                                .fill(Color(.separator))
+                                .frame(height: 0.5)
                         }
-                        if !classPeriod.teacher.isEmpty {
-                            Label(classPeriod.teacher, systemImage: "person")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        .padding(.vertical, 10)
+                    } else if !isLast {
+                        Spacer().frame(height: 10)
                     }
                 }
-
-                Spacer()
-
-                Image(systemName: classPeriod.iconName)
-                    .font(.body)
-                    .foregroundStyle(accent)
-                    .frame(width: 36, height: 36)
-                    .background(accent.opacity(0.12))
-                    .clipShape(.rect(cornerRadius: 10))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
         }
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: 14))
     }
+
+    // MARK: - Study Suggestions
 
     private var studySuggestionsSection: some View {
         let slots = viewModel.todayStudySlots
@@ -266,11 +440,11 @@ struct ClassScheduleView: View {
                             .font(.title3.bold())
                         Spacer()
                         Text("\(viewModel.totalFreeMinutesToday) min free")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Color.green.opacity(0.12))
+                            .background(Color.green.opacity(0.1))
                             .clipShape(Capsule())
                     }
 
@@ -325,10 +499,41 @@ struct ClassScheduleView: View {
         .clipShape(.rect(cornerRadius: 14))
     }
 
+    // MARK: - Empty State
+
+    private var emptyScheduleState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "calendar.badge.plus")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+                .symbolEffect(.pulse)
+            Text("No classes on \(viewModel.selectedDay.shortName)")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text("Tap + to add your class schedule")
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+            Button {
+                showAddClass = true
+            } label: {
+                Text("Add Class")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.blue)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
+    // MARK: - Exams Content
+
     private var examsContent: some View {
         VStack(spacing: 20) {
             if let nextExam = viewModel.nextExam {
-                nextExamCard(nextExam)
+                nextExamHero(nextExam)
             }
 
             if viewModel.upcomingExams.isEmpty && viewModel.pastExams.isEmpty {
@@ -344,53 +549,122 @@ struct ClassScheduleView: View {
         }
     }
 
-    private func nextExamCard(_ exam: Exam) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Text("Next Exam")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Spacer()
-                Text(exam.daysUntil == 0 ? "Today!" : exam.daysUntil == 1 ? "Tomorrow" : "In \(exam.daysUntil) days")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(exam.daysUntil <= 1 ? Color.red : Color.orange)
-                    .clipShape(Capsule())
+    private func nextExamHero(_ exam: Exam) -> some View {
+        let urgencyColor: Color = {
+            switch exam.urgencyLevel {
+            case .today: return .red
+            case .tomorrow: return .orange
+            case .critical: return .orange
+            case .thisWeek: return .blue
+            case .comfortable: return .green
             }
+        }()
 
-            Text(exam.title)
-                .font(.headline)
+        return VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: exam.urgencyLevel.icon)
+                            .font(.caption.weight(.semibold))
+                        Text("NEXT EXAM")
+                            .font(.caption.weight(.heavy))
+                    }
+                    .foregroundStyle(urgencyColor)
 
-            HStack(spacing: 16) {
-                if !exam.subjectName.isEmpty {
-                    Label(exam.subjectName, systemImage: "book.fill")
-                        .font(.caption)
+                    Text(exam.title)
+                        .font(.title3.weight(.bold))
+                        .lineLimit(2)
+
+                    if !exam.subjectName.isEmpty {
+                        Text(exam.subjectName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                VStack(spacing: 2) {
+                    Text("\(exam.daysUntil)")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundStyle(urgencyColor)
+                    Text(exam.daysUntil == 1 ? "day" : "days")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-                Label(exam.date.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .frame(width: 60, height: 60)
+                .background(urgencyColor.opacity(0.1))
+                .clipShape(.rect(cornerRadius: 14))
             }
 
-            if !exam.location.isEmpty {
-                Label(exam.location, systemImage: "mappin")
-                    .font(.caption)
+            Divider()
+                .padding(.vertical, 12)
+
+            HStack(spacing: 20) {
+                if !exam.location.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mappin")
+                            .font(.system(size: 10))
+                        Text(exam.location)
+                            .font(.caption)
+                    }
                     .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 4) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 10))
+                    Text(exam.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption)
+                }
+                .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if exam.isReminderSet {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 9))
+                        Text("On")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(.orange)
+                }
+            }
+
+            if exam.preparationProgress > 0 {
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("Preparation")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int(exam.preparationProgress * 100))%")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(urgencyColor)
+                    }
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color(.tertiarySystemFill))
+                            Capsule()
+                                .fill(urgencyColor.gradient)
+                                .frame(width: geo.size.width * exam.preparationProgress)
+                        }
+                    }
+                    .frame(height: 6)
+                    .clipShape(Capsule())
+                }
+                .padding(.top, 12)
             }
         }
         .padding(16)
-        .background(
-            LinearGradient(
-                colors: [Color.orange.opacity(0.1), Color.red.opacity(0.05)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
         .background(Color(.secondarySystemGroupedBackground))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(urgencyColor.opacity(0.15), lineWidth: 1)
+        }
         .clipShape(.rect(cornerRadius: 16))
     }
 
@@ -427,7 +701,7 @@ struct ClassScheduleView: View {
                 .font(.title3.bold())
 
             ForEach(viewModel.upcomingExams) { exam in
-                examRow(exam)
+                examCard(exam)
                     .contextMenu {
                         Button {
                             editingExam = exam
@@ -451,13 +725,15 @@ struct ClassScheduleView: View {
                 .foregroundStyle(.secondary)
 
             ForEach(viewModel.pastExams.prefix(5)) { exam in
-                examRow(exam, isPast: true)
+                examCard(exam, isPast: true)
             }
         }
     }
 
-    private func examRow(_ exam: Exam, isPast: Bool = false) -> some View {
-        HStack(spacing: 14) {
+    private func examCard(_ exam: Exam, isPast: Bool = false) -> some View {
+        let urgencyColor: Color = isPast ? .secondary : Color.fromName(exam.urgencyLevel.color)
+
+        return HStack(spacing: 14) {
             VStack(spacing: 2) {
                 Text(exam.date.formatted(.dateTime.day()))
                     .font(.title2.weight(.bold))
@@ -466,12 +742,16 @@ struct ClassScheduleView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 48)
+            .frame(width: 48, height: 48)
+            .background(urgencyColor.opacity(isPast ? 0.05 : 0.08))
+            .clipShape(.rect(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(exam.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(isPast ? .secondary : .primary)
+                    .lineLimit(1)
+
                 HStack(spacing: 8) {
                     if !exam.subjectName.isEmpty {
                         Text(exam.subjectName)
@@ -483,15 +763,32 @@ struct ClassScheduleView: View {
                             .font(.caption2)
                             .foregroundStyle(.orange)
                     }
+                    if !exam.location.isEmpty {
+                        HStack(spacing: 2) {
+                            Image(systemName: "mappin")
+                                .font(.system(size: 8))
+                            Text(exam.location)
+                                .font(.caption)
+                        }
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
                 }
             }
 
             Spacer()
 
             if !isPast {
-                Text(exam.daysUntil == 0 ? "Today" : "\(exam.daysUntil)d")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(exam.daysUntil <= 3 ? .red : .secondary)
+                VStack(spacing: 1) {
+                    Text(exam.daysUntil == 0 ? "Today" : "\(exam.daysUntil)d")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(urgencyColor)
+                    if exam.daysUntil > 0 {
+                        Text("left")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .padding(14)
