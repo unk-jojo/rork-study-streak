@@ -10,6 +10,7 @@ struct CourseDetailView: View {
     let teacherName: String?
     let topics: [GCTopic]
     let materials: [GCCourseMaterial]
+    let viewModel: GoogleClassroomViewModel
 
     @State private var selectedSegment: Int = 0
     @State private var appeared: Bool = false
@@ -18,7 +19,6 @@ struct CourseDetailView: View {
     @State private var selectedTopicFilter: String?
     @State private var showSubmissionSheet: Bool = false
     @State private var submitWork: GCCourseWork?
-    @State private var classroomViewModel = GoogleClassroomViewModel()
     @State private var classmates: [GCStudent] = []
     @State private var isLoadingClassmates: Bool = false
 
@@ -146,7 +146,7 @@ struct CourseDetailView: View {
                 courseWorkTitle: work.title,
                 courseName: course.name,
                 submission: submissions[work.id],
-                viewModel: classroomViewModel
+                viewModel: viewModel
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)

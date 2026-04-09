@@ -100,7 +100,8 @@ struct GoogleClassroomView: View {
                     studentCount: viewModel.students[course.id]?.count,
                     teacherName: viewModel.teacherName(for: course.id),
                     topics: viewModel.topics[course.id] ?? [],
-                    materials: viewModel.courseMaterials[course.id] ?? []
+                    materials: viewModel.courseMaterials[course.id] ?? [],
+                    viewModel: viewModel
                 )
             }
         }

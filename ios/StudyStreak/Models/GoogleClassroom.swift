@@ -120,7 +120,13 @@ nonisolated struct GCCourseMaterial: Identifiable, Codable, Sendable, Hashable {
     let state: String?
     let materials: [GCMaterialItem]?
 
-    var id: String { alternateLink ?? (title ?? UUID().uuidString) }
+    private let _stableId: String = UUID().uuidString
+
+    var id: String { alternateLink ?? (title ?? _stableId) }
+
+    enum CodingKeys: String, CodingKey {
+        case courseId, title, description, alternateLink, creationTime, topicId, state, materials
+    }
 }
 
 nonisolated struct GCMaterialItem: Codable, Sendable, Hashable {

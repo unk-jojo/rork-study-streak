@@ -21,7 +21,7 @@ struct BSCourseDetailView: View {
 
     private var orgId: Int { enrollment.orgUnit.id }
 
-    enum CourseSection: String, CaseIterable {
+    nonisolated enum CourseSection: String, CaseIterable, Sendable {
         case overview = "Overview"
         case grades = "Grades"
         case assignments = "Assignments"
