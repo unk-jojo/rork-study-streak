@@ -42,7 +42,7 @@ struct ClassScheduleView: View {
                         Button {
                             showImportSheet = true
                         } label: {
-                            Label("Import from Classroom", systemImage: "square.and.arrow.down")
+                            Label("Import Schedule", systemImage: "square.and.arrow.down")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
