@@ -71,11 +71,13 @@ struct EmailVerificationView: View {
             }
 
             VStack(spacing: 6) {
-                Text("Verify Your Email")
+                Text(viewModel.isLoginVerification ? "Verify Your Identity" : "Verify Your Email")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.primary)
 
-                Text("Enter the 6-digit code sent to your email")
+                Text(viewModel.isLoginVerification
+                     ? "Enter the 6-digit code to complete sign in"
+                     : "Enter the 6-digit code sent to your email")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -155,7 +157,7 @@ struct EmailVerificationView: View {
                         .tint(.white)
                         .controlSize(.small)
                 }
-                Text("Verify & Create Account")
+                Text(viewModel.isLoginVerification ? "Verify & Sign In" : "Verify & Create Account")
                     .font(.system(size: 17, weight: .semibold))
                 if !viewModel.isVerifying {
                     Image(systemName: "checkmark.shield.fill")
@@ -215,7 +217,7 @@ struct EmailVerificationView: View {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 12, weight: .semibold))
-                Text("Back to Sign Up")
+                Text(viewModel.isLoginVerification ? "Back to Sign In" : "Back to Sign Up")
                     .font(.subheadline.weight(.medium))
             }
             .foregroundStyle(.secondary)

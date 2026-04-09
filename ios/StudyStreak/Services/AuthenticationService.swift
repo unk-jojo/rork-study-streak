@@ -140,6 +140,68 @@ class AuthenticationService {
         return .success(())
     }
 
+    func validateLoginCredentials(email: String, password: String) -> Result<Void, AuthError> {
+        guard !isLockedOut else { return .failure(.accountLocked) }
+
+        let sanitizedEmail = sanitizeEmail(email)
+        guard sanitizedEmail.count <= maxEmailLength else { return .failure(.invalidEmail) }
+        guard isValidEmail(sanitizedEmail) else { return .failure(.invalidEmail) }
+        guard password.count >= 8 else { return .failure(.invalidCredentials) }
+        guard password.count <= maxPasswordLength else { return .failure(.invalidCredentials) }
+
+        if let storedSalt = keychain.loadString(for: "salt_\(sanitizedEmail)"),
+           let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let passwordHash = hashPassword(password, salt: storedSalt)
+            guard timingSafeCompare(storedHash, passwordHash) else {
+                recordFailedAttempt()
+                return .failure(.invalidCredentials)
+            }
+            return .success(())
+        } else if let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let legacyComputed = legacyHashPassword(password)
+            if timingSafeCompare(legacyComputed, storedHash) {
+                return .success(())
+            }
+        }
+
+        recordFailedAttempt()
+        return .failure(.invalidCredentials)
+    }
+
+    func completeLogin(email: String, password: String) -> Result<Void, AuthError> {
+        let sanitizedEmail = sanitizeEmail(email)
+
+        if let storedSalt = keychain.loadString(for: "salt_\(sanitizedEmail)"),
+           let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let passwordHash = hashPassword(password, salt: storedSalt)
+            guard timingSafeCompare(storedHash, passwordHash) else {
+                return .failure(.invalidCredentials)
+            }
+            if let existingUser = keychain.loadCodable(for: "user_\(sanitizedEmail)", as: AppUser.self) {
+                var user = existingUser
+                user.lastLoginAt = Date()
+                resetLoginAttempts()
+                saveUser(user)
+                return .success(())
+            }
+            return .failure(.userNotFound)
+        } else if let storedHash = keychain.loadString(for: "pwd_\(sanitizedEmail)") {
+            let legacyComputed = legacyHashPassword(password)
+            if timingSafeCompare(legacyComputed, storedHash) {
+                migrateLegacyPassword(email: sanitizedEmail, password: password)
+                if let existingUser = keychain.loadCodable(for: "user_\(sanitizedEmail)", as: AppUser.self) {
+                    var user = existingUser
+                    user.lastLoginAt = Date()
+                    resetLoginAttempts()
+                    saveUser(user)
+                    return .success(())
+                }
+            }
+        }
+
+        return .failure(.invalidCredentials)
+    }
+
     func signInWithEmail(email: String, password: String, isNewAccount: Bool) -> Result<Void, AuthError> {
         guard !isLockedOut else { return .failure(.accountLocked) }
 

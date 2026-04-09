@@ -27,6 +27,7 @@ class AuthenticationViewModel {
     var isVerifying: Bool = false
     var canResend: Bool = false
     var resendCountdown: Int = 0
+    var isLoginVerification: Bool = false
     private var resendTimer: Timer?
     private var pendingVerificationCode: String?
 
@@ -148,13 +149,19 @@ class AuthenticationViewModel {
         }
 
         isLoading = true
-        let result = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: false)
+        let validateResult = authService.validateLoginCredentials(email: trimmedEmail, password: password)
         isLoading = false
 
-        switch result {
+        switch validateResult {
         case .success:
+            let code = authService.generateVerificationCode(for: trimmedEmail)
+            pendingVerificationCode = code
+            isLoginVerification = true
             dismissError()
-            clearFields()
+            withAnimation(.snappy(duration: 0.4)) {
+                showVerification = true
+            }
+            startResendCountdown()
         case .failure(let error):
             showInlineErrorMessage(error.localizedDescription)
             if authService.isLockedOut {
@@ -177,19 +184,31 @@ class AuthenticationViewModel {
         switch result {
         case .success:
             let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let signUpResult = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: true)
-            switch signUpResult {
-            case .success:
-                if !trimmedName.isEmpty {
-                    authService.updateDisplayName(trimmedName)
+            if isLoginVerification {
+                let loginResult = authService.completeLogin(email: trimmedEmail, password: password)
+                switch loginResult {
+                case .success:
+                    dismissVerification()
+                    dismissError()
+                    clearFields()
+                case .failure(let error):
+                    verificationError = error.localizedDescription
                 }
-                dismissVerification()
-                dismissError()
-                clearFields()
-            case .failure(let error):
-                verificationError = error.localizedDescription
+            } else {
+                let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let signUpResult = authService.signInWithEmail(email: trimmedEmail, password: password, isNewAccount: true)
+                switch signUpResult {
+                case .success:
+                    if !trimmedName.isEmpty {
+                        authService.updateDisplayName(trimmedName)
+                    }
+                    dismissVerification()
+                    dismissError()
+                    clearFields()
+                case .failure(let error):
+                    verificationError = error.localizedDescription
+                }
             }
         case .failure(let error):
             verificationError = error.localizedDescription
@@ -214,6 +233,7 @@ class AuthenticationViewModel {
         verificationCode = Array(repeating: "", count: 6)
         verificationError = nil
         pendingVerificationCode = nil
+        isLoginVerification = false
         resendTimer?.invalidate()
         resendTimer = nil
     }
