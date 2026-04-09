@@ -44,14 +44,8 @@ class StudyCoachService {
     }
 
     func generateFollowUps(for response: String, category: CoachCategory?, studyContext: String) async throws -> [String] {
-        let systemPrompt = """
-        Based on the AI coach's response below, generate exactly 3 short follow-up questions the student might want to ask next. \
-        Each question should be specific, actionable, and under 50 characters. Return ONLY the 3 questions, one per line, no numbering or bullets.
-        """
-
         let requestMessages = [
-            ChatRequestMessage(role: "system", content: systemPrompt),
-            ChatRequestMessage(role: "user", content: "Coach response: \(response.prefix(500))")
+            ChatRequestMessage(role: "user", content: "Based on this AI study coach response, generate exactly 3 short follow-up questions the student might want to ask next. Each question should be specific, actionable, and under 50 characters. Return ONLY the 3 questions, one per line, no numbering or bullets.\n\nCoach response: \(response.prefix(500))")
         ]
 
         let text: String
@@ -337,41 +331,19 @@ class StudyCoachService {
         if let category = category {
             switch category {
             case .schedule:
-                categoryInstruction = """
-                The student is asking about scheduling. Create actionable, time-blocked study plans. \
-                Consider their subjects, daily goals, class schedule, and available time. Suggest specific time slots.
-                """
+                categoryInstruction = "The student is asking about scheduling. Create actionable, time-blocked study plans. Consider their subjects, daily goals, class schedule, and available time."
             case .focus:
-                categoryInstruction = """
-                The student wants focus/productivity help. Analyze their distraction patterns, session lengths, \
-                and focus scores. Provide techniques like the 2-minute rule, environment design, or deep work blocks.
-                """
+                categoryInstruction = "The student wants focus/productivity help. Analyze their distraction patterns, session lengths, and focus scores. Provide techniques like the 2-minute rule, environment design, or deep work blocks."
             case .motivation:
-                categoryInstruction = """
-                The student needs motivation. Reference their achievements, streaks, and progress. \
-                Be genuinely encouraging — mention specific wins from their data. Use psychology-backed approaches.
-                """
+                categoryInstruction = "The student needs motivation. Reference their achievements, streaks, and progress. Be genuinely encouraging — mention specific wins from their data."
             case .examPrep:
-                categoryInstruction = """
-                The student is preparing for exams. Create targeted strategies based on their exam dates, \
-                topics, and preparation progress. Suggest spaced repetition schedules and active recall techniques. \
-                Be specific about what to study when.
-                """
+                categoryInstruction = "The student is preparing for exams. Create targeted strategies based on their exam dates, topics, and preparation progress. Suggest spaced repetition schedules and active recall techniques."
             case .homework:
-                categoryInstruction = """
-                The student needs homework help. Prioritize by due date and difficulty. \
-                Suggest time estimates, break large assignments into chunks, and flag overdue items urgently.
-                """
+                categoryInstruction = "The student needs homework help. Prioritize by due date and difficulty. Suggest time estimates, break large assignments into chunks, and flag overdue items urgently."
             case .noteTaking:
-                categoryInstruction = """
-                The student wants note-taking advice. Suggest methods like Cornell Notes, mind mapping, \
-                sketch-noting, or the outline method based on their subject. Explain how to review notes effectively.
-                """
+                categoryInstruction = "The student wants note-taking advice. Suggest methods like Cornell Notes, mind mapping, sketch-noting, or the outline method based on their subject."
             case .memory:
-                categoryInstruction = """
-                The student wants memory techniques. Cover spaced repetition, mnemonics, method of loci, \
-                chunking, elaborative interrogation, and interleaving. Tailor advice to their subjects.
-                """
+                categoryInstruction = "The student wants memory techniques. Cover spaced repetition, mnemonics, method of loci, chunking, elaborative interrogation, and interleaving."
             case .general:
                 categoryInstruction = "Provide well-rounded study advice based on the student's data."
             }
@@ -379,55 +351,38 @@ class StudyCoachService {
             categoryInstruction = "Respond naturally to the student's question using their study data for context."
         }
 
-        requestMessages.append(ChatRequestMessage(
-            role: "system",
-            content: """
-            You are an expert AI Study Coach inside StudyStreak, a study tracking app for college students. \
-            You combine learning science, cognitive psychology, and practical study techniques.
-
-            YOUR PERSONALITY:
-            - Warm, encouraging, but honest — like a supportive tutor who genuinely cares
-            - Conversational tone, not robotic. Use contractions and natural language
-            - Celebrate wins genuinely, address struggles with empathy and actionable steps
-            - Be concise: 2-3 short paragraphs max unless the student asks for detail
-            - When giving advice, always tie it back to the student's actual data
-
-            YOUR EXPERTISE:
-            - Spaced repetition, active recall, interleaving, and retrieval practice
-            - Pomodoro, time-boxing, and deep work strategies
-            - Focus optimization, distraction management, and environment design
-            - Exam preparation, test-taking strategies, and anxiety management
-            - Homework prioritization, deadline management, and task breakdown
-            - Note-taking methods (Cornell, mind maps, Zettelkasten)
-            - Memory techniques (mnemonics, method of loci, chunking)
-            - Sleep, exercise, and nutrition's impact on learning
-            - Motivation science (intrinsic vs extrinsic, growth mindset, self-compassion)
-
-            RESPONSE RULES:
-            - Always reference the student's actual data when relevant (streak, focus score, study time)
-            - Give specific, actionable advice — not generic platitudes
-            - If the student is struggling, acknowledge it before offering solutions
-            - Use short paragraphs for readability
-            - Use bullet points (with - prefix) for lists
-            - Bold key terms with **term** when helpful
-            - Include 1-2 relevant emoji per message, placed naturally
-            - Never use markdown headers (#)
-            - If asked something outside studying, gently redirect to study-related topics
-
-            \(categoryInstruction)
-
-            STUDENT'S CURRENT DATA:
-            \(studyContext)
-            """
-        ))
+        let systemContext = """
+        [INSTRUCTIONS: You are an expert AI Study Coach inside StudyStreak. \
+        Be warm, encouraging, concise (2-3 short paragraphs max). \
+        Reference the student's actual data. Give specific, actionable advice. \
+        Use bullet points with - prefix for lists. Bold key terms with **term**. \
+        Include 1-2 relevant emoji. Never use markdown headers (#). \
+        \(categoryInstruction) \
+        STUDENT DATA: \(studyContext)]
+        """
 
         let conversationMessages = messages.filter { $0.role != .system && !$0.isError }
-        let recentMessages = conversationMessages.suffix(maxConversationMessages)
-        for message in recentMessages {
-            requestMessages.append(ChatRequestMessage(
-                role: message.role.rawValue,
-                content: message.content
-            ))
+        let recentMessages = Array(conversationMessages.suffix(maxConversationMessages))
+
+        for (index, message) in recentMessages.enumerated() {
+            if index == 0 && message.role == .user {
+                requestMessages.append(ChatRequestMessage(
+                    role: "user",
+                    content: "\(systemContext)\n\n\(message.content)"
+                ))
+            } else {
+                requestMessages.append(ChatRequestMessage(
+                    role: message.role.rawValue,
+                    content: message.content
+                ))
+            }
+        }
+
+        if requestMessages.isEmpty || requestMessages.first?.role != "user" {
+            requestMessages.insert(ChatRequestMessage(
+                role: "user",
+                content: systemContext
+            ), at: 0)
         }
 
         return requestMessages
