@@ -8,8 +8,6 @@ struct AuthenticationView: View {
     @State private var forgotPasswordEmail: String = ""
     @State private var showForgotPasswordConfirmation: Bool = false
     @State private var activeField: AuthField? = nil
-    @State private var appeared: Bool = false
-    @State private var pulseIcon: Bool = false
     @State private var shakePassword: Bool = false
     @State private var selectedMode: Int = 0
     @FocusState private var focusedField: AuthField?
@@ -27,35 +25,26 @@ struct AuthenticationView: View {
                     Spacer().frame(height: 52)
 
                     brandHero
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 16)
 
                     Spacer().frame(height: 32)
 
                     modeToggle
                         .padding(.horizontal, 24)
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 12)
 
                     Spacer().frame(height: 28)
 
                     socialSignInSection
                         .padding(.horizontal, 24)
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 18)
 
                     Spacer().frame(height: 20)
 
                     dividerRow
                         .padding(.horizontal, 24)
-                        .opacity(appeared ? 1 : 0)
 
                     Spacer().frame(height: 20)
 
                     emailFormCard
                         .padding(.horizontal, 24)
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 22)
 
                     Spacer().frame(height: 14)
 
@@ -64,12 +53,10 @@ struct AuthenticationView: View {
 
                     studentBadge
                         .padding(.horizontal, 24)
-                        .opacity(appeared ? 1 : 0)
 
                     Spacer().frame(height: 4)
 
                     termsFooter
-                        .opacity(appeared ? 1 : 0)
 
                     Spacer().frame(height: 50)
                 }
@@ -95,12 +82,6 @@ struct AuthenticationView: View {
         }
         .onAppear {
             selectedMode = viewModel.isSignUp ? 1 : 0
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.05)) {
-                appeared = true
-            }
-            withAnimation(.easeInOut(duration: 2.5).repeatForever(autoreverses: true)) {
-                pulseIcon = true
-            }
             viewModel.restoreGoogleSignIn()
             if viewModel.isLockedOut {
                 viewModel.startLockoutCountdown()
@@ -153,7 +134,7 @@ struct AuthenticationView: View {
                         )
                     )
                     .frame(width: 100, height: 100)
-                    .scaleEffect(pulseIcon ? 1.1 : 1.0)
+
 
                 Image(systemName: "flame.fill")
                     .font(.system(size: 46, weight: .medium))
@@ -165,7 +146,7 @@ struct AuthenticationView: View {
                         )
                     )
                     .shadow(color: .orange.opacity(0.35), radius: 14, y: 4)
-                    .symbolEffect(.bounce, options: .nonRepeating, value: appeared)
+
             }
 
             VStack(spacing: 8) {
