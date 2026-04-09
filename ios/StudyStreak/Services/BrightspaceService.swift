@@ -37,12 +37,12 @@ class BrightspaceService: NSObject {
         "core:*:*"
     ]
 
-    private var cachedToken: String?
-    private var tokenExpiry: Date?
+    var cachedToken: String?
+    var tokenExpiry: Date?
     private var isRefreshing = false
-    private var detectedAPIVersion: String = "1.50"
+    var detectedAPIVersion: String = "1.50"
 
-    private lazy var cookieSession: URLSession = {
+    lazy var cookieSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = HTTPCookieStorage.shared
@@ -258,7 +258,7 @@ class BrightspaceService: NSObject {
         saveTokens(tokenResponse)
     }
 
-    private func getValidAccessToken() async throws -> String {
+    func getValidAccessToken() async throws -> String {
         if let expiry = tokenExpiry, expiry < Date() {
             try await refreshAccessToken()
         }
@@ -276,7 +276,7 @@ class BrightspaceService: NSObject {
 
     // MARK: - Authenticated Requests
 
-    private func authenticatedRequest(url: String, retryCount: Int = 0) async throws -> (Data, HTTPURLResponse) {
+    func authenticatedRequest(url: String, retryCount: Int = 0) async throws -> (Data, HTTPURLResponse) {
         switch currentAuthMode {
         case .oauth2:
             return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount)
@@ -443,7 +443,7 @@ class BrightspaceService: NSObject {
         }
     }
 
-    private func persistResponseCookies(from response: HTTPURLResponse, for url: URL) {
+    func persistResponseCookies(from response: HTTPURLResponse, for url: URL) {
         guard let headerFields = response.allHeaderFields as? [String: String] else { return }
         let newCookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
         guard !newCookies.isEmpty else { return }

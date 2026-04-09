@@ -8,6 +8,8 @@ struct BrightspaceView: View {
     @State private var urlValidationState: URLValidation = .empty
     @State private var showGPASheet: Bool = false
     @State private var animateDashboard: Bool = false
+    @State private var submissionTarget: (orgUnitId: Int, folder: BSDropboxFolder, courseName: String)?
+    @State private var showBSSubmissionSheet: Bool = false
 
     private enum URLValidation {
         case empty, typing, valid, invalid
@@ -1224,6 +1226,21 @@ struct BrightspaceView: View {
         .sheet(isPresented: $showGPASheet) {
             BSGPACalculatorView(viewModel: viewModel)
         }
+        .sheet(isPresented: $showBSSubmissionSheet) {
+            if let target = submissionTarget {
+                BrightspaceSubmissionView(
+                    orgUnitId: target.orgUnitId,
+                    folderId: target.folder.id,
+                    folderName: target.folder.name,
+                    courseName: target.courseName,
+                    dueDate: target.folder.formattedDueDate,
+                    instructions: target.folder.instructions?.text,
+                    viewModel: viewModel
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
     }
 
     private func quickActionButton(icon: String, label: String, color: Color, action: @escaping () -> Void) -> some View {
@@ -2188,8 +2205,13 @@ struct BrightspaceView: View {
                             BSAssignmentCard(
                                 folder: item.folder,
                                 courseName: item.enrollment.orgUnit.name,
-                                urgency: viewModel.upcomingFilter == .overdue ? .overdue : urgency
-                            )
+                                urgency: viewModel.upcomingFilter == .overdue ? .overdue : urgency,
+                                orgUnitId: item.enrollment.orgUnit.id,
+                                viewModel: viewModel
+                            ) {
+                                submissionTarget = (orgUnitId: item.enrollment.orgUnit.id, folder: item.folder, courseName: item.enrollment.orgUnit.name)
+                                showBSSubmissionSheet = true
+                            }
                         }
                     }
                 }
@@ -2614,6 +2636,9 @@ private struct BSAssignmentCard: View {
     let folder: BSDropboxFolder
     let courseName: String
     let urgency: BSAssignmentUrgency
+    var orgUnitId: Int = 0
+    var viewModel: BrightspaceViewModel?
+    var onSubmitTapped: (() -> Void)?
 
     private var urgencyColor: Color {
         switch urgency {
@@ -2625,70 +2650,94 @@ private struct BSAssignmentCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(urgencyColor)
-                .frame(width: 4)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(urgencyColor)
+                    .frame(width: 4)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(folder.name)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-
-                HStack(spacing: 8) {
-                    Label(courseName, systemImage: "book.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                if let due = folder.formattedDueDate {
-                    Label(due, systemImage: "calendar")
-                        .font(.caption)
-                        .foregroundStyle(urgency == .overdue ? .red : urgency == .urgent ? .orange : .secondary)
-                }
-
-                if let instructions = folder.instructions?.text, !instructions.isEmpty {
-                    Text(instructions)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(folder.name)
+                        .font(.subheadline.weight(.medium))
                         .lineLimit(2)
-                }
-            }
 
-            Spacer()
+                    HStack(spacing: 8) {
+                        Label(courseName, systemImage: "book.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
-            VStack(spacing: 4) {
-                if urgency == .overdue {
-                    Text("OVERDUE")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.red.opacity(0.08))
-                        .clipShape(Capsule())
-                } else if urgency == .urgent {
-                    Text("DUE SOON")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.08))
-                        .clipShape(Capsule())
-                }
+                    if let due = folder.formattedDueDate {
+                        Label(due, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(urgency == .overdue ? .red : urgency == .urgent ? .orange : .secondary)
+                    }
 
-                if let due = folder.dueAsDate, urgency != .overdue {
-                    let remaining = due.timeIntervalSince(Date())
-                    let hours = Int(remaining / 3600)
-                    if hours > 0 && hours <= 72 {
-                        Text(hours < 24 ? "\(hours)h" : "\(hours / 24)d \(hours % 24)h")
-                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                    if let instructions = folder.instructions?.text, !instructions.isEmpty {
+                        Text(instructions)
+                            .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer()
+
+                VStack(spacing: 4) {
+                    if urgency == .overdue {
+                        Text("OVERDUE")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.red.opacity(0.08))
+                            .clipShape(Capsule())
+                    } else if urgency == .urgent {
+                        Text("DUE SOON")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.08))
+                            .clipShape(Capsule())
+                    }
+
+                    if let due = folder.dueAsDate, urgency != .overdue {
+                        let remaining = due.timeIntervalSince(Date())
+                        let hours = Int(remaining / 3600)
+                        if hours > 0 && hours <= 72 {
+                            Text(hours < 24 ? "\(hours)h" : "\(hours / 24)d \(hours % 24)h")
+                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
             }
+            .padding(14)
+
+            if onSubmitTapped != nil {
+                Divider().padding(.horizontal, 14)
+
+                Button {
+                    onSubmitTapped?()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.up.doc.fill")
+                            .font(.caption.weight(.semibold))
+                        Text("Submit Homework")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
         }
-        .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 12))
     }

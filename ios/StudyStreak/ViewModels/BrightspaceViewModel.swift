@@ -40,6 +40,10 @@ class BrightspaceViewModel {
     var courseNotificationPrefs: [Int: Bool] = [:]
     var upcomingFilter: UpcomingFilter = .all
     var showWhatIfCalculator: [Int: Bool] = [:]
+    var isSubmitting: Bool = false
+    var submissionError: String?
+    var submissionSuccess: Bool = false
+    var dropboxSubmissions: [String: [BSDropboxSubmission]] = [:]
 
     enum UpcomingFilter: String, CaseIterable {
         case all = "All"
@@ -807,6 +811,48 @@ class BrightspaceViewModel {
             guard let due = $0.folder.dueAsDate else { return false }
             return cal.isDateInTomorrow(due)
         }.count
+    }
+
+    // MARK: - Dropbox Submission
+
+    func submitToDropbox(orgUnitId: Int, folderId: Int, comment: String, fileURLs: [URL]) async {
+        isSubmitting = true
+        submissionError = nil
+        submissionSuccess = false
+        defer { isSubmitting = false }
+
+        do {
+            try await service.submitToDropbox(orgUnitId: orgUnitId, folderId: folderId, comment: comment, fileURLs: fileURLs)
+            submissionSuccess = true
+            await loadMySubmissions(orgUnitId: orgUnitId, folderId: folderId)
+        } catch let error as BrightspaceError {
+            if error.isSessionError {
+                submissionError = "Session expired. Please sign in again."
+            } else {
+                submissionError = error.localizedDescription
+            }
+        } catch {
+            submissionError = error.localizedDescription
+        }
+    }
+
+    func loadMySubmissions(orgUnitId: Int, folderId: Int) async {
+        let key = "\(orgUnitId)-\(folderId)"
+        do {
+            let submissions = try await service.fetchMyDropboxSubmissions(orgUnitId: orgUnitId, folderId: folderId)
+            dropboxSubmissions[key] = submissions
+        } catch {
+            dropboxSubmissions[key] = []
+        }
+    }
+
+    func submissionsForFolder(orgUnitId: Int, folderId: Int) -> [BSDropboxSubmission] {
+        dropboxSubmissions["\(orgUnitId)-\(folderId)"] ?? []
+    }
+
+    func resetSubmissionState() {
+        submissionError = nil
+        submissionSuccess = false
     }
 
     // MARK: - GPA Calculator
