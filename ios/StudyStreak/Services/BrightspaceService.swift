@@ -126,33 +126,53 @@ class BrightspaceService: NSObject {
             if let port = comps.port, port != 443, port != 80 {
                 normalized.port = port
             }
+            let pathOnly = comps.path
             if let host = normalized.host, !host.isEmpty {
+                normalized.path = pathOnly
                 cleaned = normalized.string ?? cleaned
             }
+        }
+
+        if let qIdx = cleaned.firstIndex(of: "?") {
+            cleaned = String(cleaned[..<qIdx])
+        }
+        if let hIdx = cleaned.firstIndex(of: "#") {
+            cleaned = String(cleaned[..<hIdx])
         }
 
         while cleaned.hasSuffix("/") {
             cleaned = String(cleaned.dropLast())
         }
 
-        let d2lPathSuffixes = [
+        let d2lPathPrefixes = [
             "/d2l/lp/auth/login/login.d2l",
             "/d2l/lp/auth/login",
             "/d2l/lp/auth/saml/login",
-            "/d2l/login",
-            "/d2l/home",
+            "/d2l/lp/homepage",
+            "/d2l/lp/profile",
+            "/d2l/lp/ouhome",
+            "/d2l/lp/navbars",
+            "/d2l/lp/manageHomepage",
             "/d2l/le/content",
             "/d2l/le/calendar",
+            "/d2l/le/lessons",
+            "/d2l/le/grades",
             "/d2l/le/news",
+            "/d2l/le/discovery",
             "/d2l/le",
+            "/d2l/login",
+            "/d2l/home",
+            "/d2l/my",
+            "/d2l/ep",
+            "/d2l/minibar",
+            "/d2l/common",
             "/d2l/lms",
             "/d2l"
         ]
-        for suffix in d2lPathSuffixes {
-            if cleaned.lowercased().hasSuffix(suffix) || cleaned.lowercased().contains("\(suffix)/") {
-                if let range = cleaned.lowercased().range(of: suffix) {
-                    cleaned = String(cleaned[cleaned.startIndex..<range.lowerBound])
-                }
+        let lowerCleaned = cleaned.lowercased()
+        for prefix in d2lPathPrefixes {
+            if let range = lowerCleaned.range(of: prefix) {
+                cleaned = String(cleaned[cleaned.startIndex..<range.lowerBound])
                 break
             }
         }
