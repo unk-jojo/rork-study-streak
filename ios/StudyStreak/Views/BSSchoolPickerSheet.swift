@@ -56,21 +56,45 @@ struct BSSchoolPickerSheet: View {
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
-                        Image(systemName: "building.columns.fill")
-                            .font(.title3)
-                            .foregroundStyle(.orange)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(
+                                    LinearGradient(colors: [.orange.opacity(0.15), .orange.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                )
+                                .frame(width: 40, height: 40)
+                            Image(systemName: "graduationcap.fill")
+                                .font(.body)
+                                .foregroundStyle(.orange)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(institutions.count) Schools Available")
+                            Text("\(institutions.count) Schools")
                                 .font(.subheadline.weight(.semibold))
                             Text("Search by name, URL, or region")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if let region = selectedRegion {
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) { selectedRegion = nil }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(region)
+                                        .font(.caption2.weight(.semibold))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.orange.opacity(0.1))
+                                .clipShape(Capsule())
+                            }
+                        }
                     }
                     .padding(.horizontal)
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -85,9 +109,9 @@ struct BSSchoolPickerSheet: View {
                                 }
                             }
                         }
-                        .padding(.horizontal)
                         .padding(.bottom, 10)
                     }
+                    .contentMargins(.horizontal, 16)
                 }
                 .background(Color(.systemGroupedBackground))
 
@@ -95,14 +119,19 @@ struct BSSchoolPickerSheet: View {
                     if !searchText.isEmpty && filtered.isEmpty {
                         Section {
                             VStack(spacing: 16) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.largeTitle)
-                                    .foregroundStyle(.tertiary)
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(.tertiarySystemGroupedBackground))
+                                        .frame(width: 64, height: 64)
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.title2)
+                                        .foregroundStyle(.tertiary)
+                                }
 
                                 VStack(spacing: 6) {
                                     Text("No results for \"\(searchText)\"")
                                         .font(.subheadline.weight(.semibold))
-                                    Text("Your school might not be listed yet.\nYou can enter its URL manually.")
+                                    Text("Your school might not be listed.\nEnter its Brightspace URL manually below.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
@@ -140,7 +169,7 @@ struct BSSchoolPickerSheet: View {
                                                 RoundedRectangle(cornerRadius: 10)
                                                     .fill(
                                                         LinearGradient(
-                                                            colors: [.orange.opacity(0.15), .orange.opacity(0.08)],
+                                                            colors: [.orange.opacity(0.12), .orange.opacity(0.06)],
                                                             startPoint: .topLeading,
                                                             endPoint: .bottomTrailing
                                                         )
@@ -154,15 +183,16 @@ struct BSSchoolPickerSheet: View {
                                                 Text(school.name)
                                                     .font(.subheadline.weight(.medium))
                                                     .foregroundStyle(.primary)
+                                                    .lineLimit(1)
                                                 Text(school.url)
                                                     .font(.caption)
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
                                             Spacer()
-                                            Image(systemName: "arrow.right.circle.fill")
+                                            Image(systemName: "arrow.right.circle")
                                                 .font(.body)
-                                                .foregroundStyle(.orange.opacity(0.4))
+                                                .foregroundStyle(.orange.opacity(0.35))
                                         }
                                     }
                                 }
@@ -248,11 +278,12 @@ struct BSSchoolPickerSheet: View {
                                 }
                                 .disabled(customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                                HStack(spacing: 6) {
+                                HStack(alignment: .top, spacing: 6) {
                                     Image(systemName: "lightbulb.fill")
                                         .font(.system(size: 10))
                                         .foregroundStyle(.yellow)
-                                    Text("Find your URL: search \"[school name] Brightspace\" on Google, or check your school's IT page.")
+                                        .padding(.top, 1)
+                                    Text("Search \"[school name] Brightspace\" on Google, or check your school's IT help page to find the URL.")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -267,7 +298,7 @@ struct BSSchoolPickerSheet: View {
             }
             .navigationTitle("Find Your School")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "Search by school name or URL...")
+            .searchable(text: $searchText, prompt: "Search school name or URL...")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

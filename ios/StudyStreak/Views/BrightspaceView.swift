@@ -1622,32 +1622,43 @@ struct BrightspaceView: View {
     }
 
     private var signInHeroSection: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             ZStack {
                 Circle()
-                    .fill(.orange.opacity(0.08))
-                    .frame(width: 88, height: 88)
-                    .scaleEffect(heroAnimated ? 1 : 0.7)
+                    .fill(
+                        RadialGradient(
+                            colors: [.orange.opacity(0.12), .orange.opacity(0.04), .clear],
+                            center: .center,
+                            startRadius: 10,
+                            endRadius: 55
+                        )
+                    )
+                    .frame(width: 100, height: 100)
+                    .scaleEffect(heroAnimated ? 1 : 0.6)
                     .opacity(heroAnimated ? 1 : 0)
 
-                Image(systemName: "building.columns.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.orange)
-                    .scaleEffect(heroAnimated ? 1 : 0.5)
+                Image(systemName: "graduationcap.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(
+                        LinearGradient(colors: [.orange, .orange.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    .scaleEffect(heroAnimated ? 1 : 0.4)
                     .opacity(heroAnimated ? 1 : 0)
             }
 
-            VStack(spacing: 5) {
-                Text("Brightspace")
-                    .font(.title.bold())
-                Text("Connect your college LMS")
+            VStack(spacing: 6) {
+                Text("Connect Brightspace")
+                    .font(.title2.bold())
+                Text("Sign in with your school's LMS to sync\ncourses, grades, and deadlines.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .opacity(heroAnimated ? 1 : 0)
-            .offset(y: heroAnimated ? 0 : 6)
+            .offset(y: heroAnimated ? 0 : 8)
         }
-        .padding(.top, 28)
+        .padding(.top, 32)
         .padding(.bottom, 24)
     }
 
@@ -1730,19 +1741,22 @@ struct BrightspaceView: View {
             viewModel.startWebLogin()
         } label: {
             HStack(spacing: 12) {
-                Text(String(school.name.prefix(2)).uppercased())
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(
-                        LinearGradient(colors: [.orange, .orange.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                    .clipShape(.rect(cornerRadius: 10))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(
+                            LinearGradient(colors: [.orange, .orange.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                        .frame(width: 42, height: 42)
+                    Text(String(school.name.prefix(1)).uppercased())
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(school.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
                     Text(school.url)
                         .font(.caption)
                         .foregroundStyle(.tertiary)
@@ -1751,15 +1765,14 @@ struct BrightspaceView: View {
 
                 Spacer()
 
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange.opacity(0.5))
             }
             .padding(12)
             .background(Color(.secondarySystemGroupedBackground))
             .clipShape(.rect(cornerRadius: 14))
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: school.url)
     }
 
     private var signInSearchSection: some View {
@@ -1772,21 +1785,29 @@ struct BrightspaceView: View {
     }
 
     private var signInSearchField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 Text("Find your school")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if urlValidationState == .valid {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                        .transition(.scale.combined(with: .opacity))
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption2)
+                        Text("Valid")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(.green)
+                    .transition(.scale.combined(with: .opacity))
                 } else if urlValidationState == .invalid {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .transition(.scale.combined(with: .opacity))
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption2)
+                        Text("Invalid")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(.red)
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: urlValidationState)
@@ -1797,7 +1818,7 @@ struct BrightspaceView: View {
                     .foregroundStyle(isURLFieldFocused ? Color.orange : Color(.tertiaryLabel))
                     .animation(.easeInOut(duration: 0.2), value: isURLFieldFocused)
 
-                TextField("Search school name or enter URL...", text: $viewModel.institutionURL)
+                TextField("School name or Brightspace URL...", text: $viewModel.institutionURL)
                     .font(.body)
                     .textContentType(.URL)
                     .keyboardType(.URL)
@@ -1833,13 +1854,13 @@ struct BrightspaceView: View {
                     }
                 }
             }
-            .padding(13)
+            .padding(14)
             .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: 13))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 13)
                     .strokeBorder(
-                        isURLFieldFocused ? Color.orange.opacity(0.4) :
+                        isURLFieldFocused ? Color.orange.opacity(0.5) :
                         urlValidationState == .valid ? Color.green.opacity(0.3) :
                         urlValidationState == .invalid ? Color.red.opacity(0.3) :
                         Color.clear,
@@ -1850,11 +1871,15 @@ struct BrightspaceView: View {
             .animation(.easeInOut(duration: 0.2), value: isURLFieldFocused)
 
             if urlValidationState == .invalid {
-                Text("URL should look like: myschool.brightspace.com")
-                    .font(.caption)
-                    .foregroundStyle(.red.opacity(0.8))
-                    .padding(.horizontal, 4)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                HStack(spacing: 4) {
+                    Image(systemName: "info.circle")
+                        .font(.caption2)
+                    Text("Try: myschool.brightspace.com or learn.myschool.edu")
+                        .font(.caption)
+                }
+                .foregroundStyle(.red.opacity(0.8))
+                .padding(.horizontal, 4)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 16)
@@ -1935,22 +1960,31 @@ struct BrightspaceView: View {
                         .controlSize(.small)
                         .tint(.white)
                 } else {
-                    Image(systemName: "arrow.right")
-                        .font(.subheadline.weight(.bold))
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.subheadline)
                 }
-                Text("Continue")
+                Text("Sign In")
                     .font(.subheadline.weight(.semibold))
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(Color.orange)
+            .frame(height: 52)
+            .background(
+                LinearGradient(
+                    colors: viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? [.gray.opacity(0.5), .gray.opacity(0.4)]
+                        : [.orange, .orange.opacity(0.85)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
             .clipShape(.rect(cornerRadius: 14))
+            .shadow(color: viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .clear : .orange.opacity(0.15), radius: 8, y: 4)
         }
         .disabled(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSigningIn)
-        .opacity(viewModel.institutionURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
         .padding(.horizontal, 16)
         .sensoryFeedback(.impact(weight: .medium), trigger: viewModel.showWebLogin)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.institutionURL.isEmpty)
     }
 
     private var signInBrowseButton: some View {
@@ -1958,14 +1992,18 @@ struct BrightspaceView: View {
             showSchoolPicker = true
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "list.bullet")
+                Image(systemName: "building.2")
                     .font(.caption)
                 Text("Browse all \(commonInstitutions.count)+ schools")
                     .font(.caption.weight(.medium))
             }
             .foregroundStyle(.orange)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .background(Color.orange.opacity(0.06))
+            .clipShape(Capsule())
         }
-        .padding(.top, 2)
+        .padding(.top, 4)
     }
 
     @ViewBuilder
@@ -2003,13 +2041,13 @@ struct BrightspaceView: View {
     @ViewBuilder
     private var signInFooterSection: some View {
         if !showSuggestions {
-            VStack(spacing: 16) {
+            VStack(spacing: 20) {
                 VStack(spacing: 0) {
-                    signInInfoRow(icon: "person.badge.shield.checkmark.fill", title: "SSO sign-in supported", subtitle: "Microsoft, Google, Okta, Duo & more", color: .green)
+                    signInInfoRow(icon: "person.badge.shield.checkmark.fill", title: "SSO supported", subtitle: "Microsoft, Google, Okta, Duo & more", color: .green)
                     Divider().padding(.leading, 52)
-                    signInInfoRow(icon: "arrow.triangle.2.circlepath", title: "Auto-sync enabled", subtitle: "Courses, grades, deadlines & news", color: .blue)
+                    signInInfoRow(icon: "arrow.triangle.2.circlepath", title: "Auto-sync", subtitle: "Courses, grades, deadlines & news", color: .blue)
                     Divider().padding(.leading, 52)
-                    signInInfoRow(icon: "lock.shield.fill", title: "Secure connection", subtitle: "Your credentials stay with your school", color: .purple)
+                    signInInfoRow(icon: "lock.shield.fill", title: "Secure", subtitle: "Credentials stay with your school", color: .purple)
                 }
                 .background(Color(.secondarySystemGroupedBackground))
                 .clipShape(.rect(cornerRadius: 14))
@@ -2027,7 +2065,7 @@ struct BrightspaceView: View {
                     .foregroundStyle(.tertiary)
                 }
             }
-            .padding(.top, 28)
+            .padding(.top, 24)
         }
     }
 
