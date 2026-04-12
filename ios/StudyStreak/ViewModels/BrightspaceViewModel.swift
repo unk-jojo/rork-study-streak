@@ -353,6 +353,10 @@ class BrightspaceViewModel {
         } catch let error as BrightspaceError where error.isSessionError {
             handleSessionExpiry()
             return
+        } catch let error as BrightspaceError {
+            if case .serverError = error {
+                errorMessage = error.localizedDescription
+            }
         } catch {}
 
         let courses = activeCourses
@@ -465,6 +469,10 @@ class BrightspaceViewModel {
                     handleSessionExpiry()
                     return
                 }
+            }
+            if case .serverError = error {
+                errorMessage = error.localizedDescription
+                return
             }
             errorMessage = error.localizedDescription
         } catch {

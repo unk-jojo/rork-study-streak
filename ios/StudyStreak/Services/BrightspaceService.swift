@@ -330,6 +330,15 @@ class BrightspaceService: NSObject {
                 return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount + 1)
             }
 
+            if httpResponse.statusCode >= 500 && httpResponse.statusCode < 600 {
+                if retryCount < 3 {
+                    let delay = Double(retryCount + 1) * 1.5
+                    try await Task.sleep(for: .seconds(delay))
+                    return try await oauthAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                }
+                throw BrightspaceError.serverError(httpResponse.statusCode)
+            }
+
             return (data, httpResponse)
         } catch let error as BrightspaceError {
             throw error
@@ -394,6 +403,15 @@ class BrightspaceService: NSObject {
                 }
                 database.setBool(false, forKey: "bs_cookie_logged_in")
                 throw BrightspaceError.sessionExpired
+            }
+
+            if httpResponse.statusCode >= 500 && httpResponse.statusCode < 600 {
+                if retryCount < 3 {
+                    let delay = Double(retryCount + 1) * 1.5
+                    try await Task.sleep(for: .seconds(delay))
+                    return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
+                }
+                throw BrightspaceError.serverError(httpResponse.statusCode)
             }
 
             if httpResponse.statusCode == 302 || httpResponse.statusCode == 301 {
@@ -516,6 +534,9 @@ class BrightspaceService: NSObject {
             }
 
             guard httpResponse.statusCode == 200 else {
+                if httpResponse.statusCode >= 500 {
+                    throw BrightspaceError.serverError(httpResponse.statusCode)
+                }
                 throw BrightspaceError.apiFailed("Failed to fetch enrollments (HTTP \(httpResponse.statusCode))")
             }
 
@@ -590,6 +611,9 @@ class BrightspaceService: NSObject {
         }
 
         guard httpResponse.statusCode == 200 else {
+            if httpResponse.statusCode >= 500 {
+                throw BrightspaceError.serverError(httpResponse.statusCode)
+            }
             throw BrightspaceError.apiFailed("Failed to fetch profile (HTTP \(httpResponse.statusCode))")
         }
 

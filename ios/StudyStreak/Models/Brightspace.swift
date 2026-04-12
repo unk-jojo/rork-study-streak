@@ -618,6 +618,7 @@ nonisolated enum BrightspaceError: Error, LocalizedError, Sendable {
     case invalidInstitutionURL
     case oauthError(String)
     case networkError(String)
+    case serverError(Int)
 
     nonisolated var errorDescription: String? {
         switch self {
@@ -630,12 +631,14 @@ nonisolated enum BrightspaceError: Error, LocalizedError, Sendable {
         case .invalidInstitutionURL: return "Invalid institution URL. Please check and try again."
         case .oauthError(let msg): return msg
         case .networkError(let msg): return "Network error: \(msg)"
+        case .serverError(let code): return "Brightspace server error (HTTP \(code)). The server may be temporarily unavailable — please try again shortly."
         }
     }
 
     var isSessionError: Bool {
         switch self {
         case .sessionExpired, .notSignedIn: return true
+        case .serverError: return false
         default: return false
         }
     }
