@@ -687,7 +687,6 @@ class MusicViewModel {
         if player.state.playbackStatus == .playing || player.state.playbackStatus == .paused {
             player.pause()
         }
-        player.queue = ApplicationMusicPlayer.Queue()
         musicService.stopProgressTracking()
         musicService.appleMusicPlaybackStatus = .stopped
     }

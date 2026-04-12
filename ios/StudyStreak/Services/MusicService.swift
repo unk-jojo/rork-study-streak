@@ -49,7 +49,7 @@ class MusicService {
     func configureAudioSessionForAppleMusic() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .duckOthers])
+            try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true, options: [])
         } catch {
             lastPlaybackError = "Audio session error: \(error.localizedDescription)"
