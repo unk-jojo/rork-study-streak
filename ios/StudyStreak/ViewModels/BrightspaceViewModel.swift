@@ -192,11 +192,14 @@ class BrightspaceViewModel {
 
             var retries = 0
             var valid = false
-            while retries < 5 && !valid {
+            while retries < 6 && !valid {
                 let result = await service.validateConnectionDetailed()
                 valid = result == .valid
                 if !valid {
                     retries += 1
+                    if retries <= 2 {
+                        service.restoreSavedCookies()
+                    }
                     try? await Task.sleep(for: .seconds(Double(retries) * 1.5))
                     service.restoreSavedCookies()
                 }

@@ -396,6 +396,27 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         }
 
         context.coordinator.webViewRef = webView
+        context.coordinator.startCookiePolling(webView: webView)
+
+        context.coordinator.urlObservation = webView.observe(\.url) { webView, _ in
+            Task { @MainActor in
+                guard !context.coordinator.hasDetectedLogin else { return }
+                guard let url = webView.url?.absoluteString.lowercased() else { return }
+                let homePaths = ["/d2l/home", "/d2l/le/", "/d2l/lms/", "/d2l/lp/homepage", "/d2l/my"]
+                let loginPaths = ["/d2l/login", "/d2l/lp/auth/login", "login.d2l"]
+                let isHome = homePaths.contains { url.contains($0) }
+                let isLogin = loginPaths.contains { url.contains($0) }
+                if isHome && !isLogin {
+                    context.coordinator.hasDetectedLogin = true
+                    context.coordinator.cookieCheckTimer?.invalidate()
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        self.loginDetected = true
+                    }
+                    context.coordinator.extractAndSaveCookies(from: webView)
+                }
+            }
+        }
+
         discoverAndLoad(in: webView, coordinator: context.coordinator)
         return webView
     }
@@ -408,6 +429,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             context.coordinator.jsDetectedLogin = false
             context.coordinator.fallbackAttempt = 0
             context.coordinator.isDiscovering = false
+            context.coordinator.startCookiePolling(webView: uiView)
             discoverAndLoad(in: uiView, coordinator: context.coordinator)
         }
     }
@@ -468,21 +490,28 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             ""
         ]
 
+        let noRedirectConfig = URLSessionConfiguration.default
+        noRedirectConfig.timeoutIntervalForRequest = 10
+        let noRedirectSession = URLSession(configuration: noRedirectConfig)
+
         for path in pathsToTry {
             let testURL = "\(baseURL)\(path)"
             guard let url = URL(string: testURL) else { continue }
 
             var request = URLRequest(url: url)
-            request.httpMethod = "HEAD"
             request.timeoutInterval = 10
+            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
 
             do {
-                let (_, response) = try await URLSession.shared.data(for: request)
+                let (_, response) = try await noRedirectSession.data(for: request)
                 if let httpResponse = response as? HTTPURLResponse {
                     let status = httpResponse.statusCode
                     if status >= 200 && status < 400 {
                         if status >= 300, let location = httpResponse.value(forHTTPHeaderField: "Location") {
-                            return location
+                            if location.hasPrefix("http") {
+                                return location
+                            }
+                            return "\(baseURL)\(location)"
                         }
                         return testURL
                     }
@@ -521,11 +550,11 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                 guard let url = URL(string: altURL) else { continue }
 
                 var request = URLRequest(url: url)
-                request.httpMethod = "HEAD"
                 request.timeoutInterval = 8
+                request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
 
                 do {
-                    let (_, response) = try await URLSession.shared.data(for: request)
+                    let (_, response) = try await noRedirectSession.data(for: request)
                     if let httpResponse = response as? HTTPURLResponse {
                         let status = httpResponse.statusCode
                         if (status >= 200 && status < 400) || status == 401 || status == 403 {
@@ -548,12 +577,14 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         var lastRetryToken: UUID?
         var progressObservation: NSKeyValueObservation?
         var titleObservation: NSKeyValueObservation?
+        var urlObservation: NSKeyValueObservation?
         var navigationCount = 0
         var fallbackAttempt = 0
         var isDiscovering = false
         var discoveryBaseURL: String?
         var resolvedBaseURL: String?
         weak var webViewRef: WKWebView?
+        var cookieCheckTimer: Timer?
 
         private let fallbackPaths = [
             "/d2l/login",
@@ -568,6 +599,40 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         deinit {
             progressObservation?.invalidate()
             titleObservation?.invalidate()
+            urlObservation?.invalidate()
+            cookieCheckTimer?.invalidate()
+        }
+
+        func startCookiePolling(webView: WKWebView) {
+            cookieCheckTimer?.invalidate()
+            cookieCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self, weak webView] _ in
+                guard let self, let webView else { return }
+                Task { @MainActor in
+                    guard !self.hasDetectedLogin else {
+                        self.cookieCheckTimer?.invalidate()
+                        return
+                    }
+                    let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+                    let hasD2LSession = cookies.contains { cookie in
+                        let name = cookie.name.lowercased()
+                        return name == "d2lsessionval" || name == "d2lsecuresessionval" || name == ".d2lauth"
+                    }
+                    if hasD2LSession {
+                        if let url = webView.url?.absoluteString.lowercased() {
+                            let loginPages = ["/d2l/login", "/d2l/lp/auth/login", "login.d2l"]
+                            let isOnLoginPage = loginPages.contains { url.contains($0) }
+                            if !isOnLoginPage {
+                                self.hasDetectedLogin = true
+                                self.cookieCheckTimer?.invalidate()
+                                withAnimation(.easeInOut(duration: 0.3)) {
+                                    self.parent.loginDetected = true
+                                }
+                                self.extractAndSaveCookies(from: webView)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -630,7 +695,8 @@ struct BSWebViewRepresentable: UIViewRepresentable {
                     "/d2l/le/discovery", "/d2l/lp/homepage/",
                     "/d2l/le/content/", "/d2l/lp/profile/",
                     "/d2l/le/calendar", "/d2l/le/news/",
-                    "/d2l/common/"
+                    "/d2l/common/", "/d2l/lp/manageHomepage/",
+                    "/d2l/le/lessons/", "/d2l/le/grades/"
                 ]
                 let isOnHome = homePaths.contains { urlString.contains($0) }
 
@@ -638,6 +704,22 @@ struct BSWebViewRepresentable: UIViewRepresentable {
 
                 if isLoggedIn {
                     hasDetectedLogin = true
+                    cookieCheckTimer?.invalidate()
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        parent.loginDetected = true
+                    }
+                    extractAndSaveCookies(from: webView)
+                    return
+                }
+
+                let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+                let hasD2LSession = cookies.contains { cookie in
+                    let name = cookie.name.lowercased()
+                    return name == "d2lsessionval" || name == "d2lsecuresessionval" || name == ".d2lauth"
+                }
+                if hasD2LSession && !isOnLoginPage && urlString.contains("/d2l") {
+                    hasDetectedLogin = true
+                    cookieCheckTimer?.invalidate()
                     withAnimation(.easeInOut(duration: 0.3)) {
                         parent.loginDetected = true
                     }
@@ -646,7 +728,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
             }
         }
 
-        private func extractAndSaveCookies(from webView: WKWebView) {
+        func extractAndSaveCookies(from webView: WKWebView) {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.5))
 

@@ -364,6 +364,10 @@ class BrightspaceService: NSObject {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        if let baseURL = institutionBaseURL {
+            request.setValue("\(baseURL)/d2l/home", forHTTPHeaderField: "Referer")
+            request.setValue(baseURL, forHTTPHeaderField: "Origin")
+        }
         request.httpShouldHandleCookies = true
 
         var allCookies: [String: HTTPCookie] = [:]
