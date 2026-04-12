@@ -34,7 +34,14 @@ class StudyCoachService {
     func streamMessage(messages: [CoachMessage], studyContext: String, category: CoachCategory?, onChunk: @MainActor @Sendable @escaping (String) -> Void) async throws -> String {
         let truncatedContext = String(studyContext.prefix(maxSystemPromptChars))
         let requestMessages = buildRequestMessages(messages: messages, studyContext: truncatedContext, category: category)
-        return try await performStreamingRequest(messages: requestMessages, timeout: 90, onChunk: onChunk)
+        do {
+            return try await performStreamingRequest(messages: requestMessages, timeout: 90, onChunk: onChunk)
+        } catch let error as CoachError {
+            if case .serverError = error {
+                return try await performChatRequestWithRetry(messages: requestMessages, timeout: 60)
+            }
+            throw error
+        }
     }
 
     func sendMessage(messages: [CoachMessage], studyContext: String, category: CoachCategory?) async throws -> String {
@@ -351,38 +358,33 @@ class StudyCoachService {
             categoryInstruction = "Respond naturally to the student's question using their study data for context."
         }
 
-        let systemContext = """
-        [INSTRUCTIONS: You are an expert AI Study Coach inside StudyStreak. \
+        let systemPrompt = """
+        You are an expert AI Study Coach inside StudyStreak. \
         Be warm, encouraging, concise (2-3 short paragraphs max). \
         Reference the student's actual data. Give specific, actionable advice. \
         Use bullet points with - prefix for lists. Bold key terms with **term**. \
         Include 1-2 relevant emoji. Never use markdown headers (#). \
         \(categoryInstruction) \
-        STUDENT DATA: \(studyContext)]
+        STUDENT DATA: \(studyContext)
         """
+
+        requestMessages.append(ChatRequestMessage(role: "system", content: systemPrompt))
 
         let conversationMessages = messages.filter { $0.role != .system && !$0.isError }
         let recentMessages = Array(conversationMessages.suffix(maxConversationMessages))
 
-        for (index, message) in recentMessages.enumerated() {
-            if index == 0 && message.role == .user {
-                requestMessages.append(ChatRequestMessage(
-                    role: "user",
-                    content: "\(systemContext)\n\n\(message.content)"
-                ))
-            } else {
-                requestMessages.append(ChatRequestMessage(
-                    role: message.role.rawValue,
-                    content: message.content
-                ))
-            }
+        for message in recentMessages {
+            requestMessages.append(ChatRequestMessage(
+                role: message.role.rawValue,
+                content: message.content
+            ))
         }
 
-        if requestMessages.isEmpty || requestMessages.first?.role != "user" {
-            requestMessages.insert(ChatRequestMessage(
+        if !recentMessages.contains(where: { $0.role == .user }) {
+            requestMessages.append(ChatRequestMessage(
                 role: "user",
-                content: systemContext
-            ), at: 0)
+                content: "Hello, I need study help."
+            ))
         }
 
         return requestMessages
