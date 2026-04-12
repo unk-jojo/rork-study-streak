@@ -435,26 +435,7 @@ struct BSWebViewRepresentable: UIViewRepresentable {
     }
 
     func cleanBaseURL() -> String {
-        var cleanURL = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanURL.hasPrefix("https://") && !cleanURL.hasPrefix("http://") {
-            cleanURL = "https://\(cleanURL)"
-        }
-        while cleanURL.hasSuffix("/") {
-            cleanURL = String(cleanURL.dropLast())
-        }
-        if cleanURL.hasSuffix("/d2l/home") {
-            cleanURL = String(cleanURL.dropLast(9))
-        }
-        if cleanURL.hasSuffix("/d2l/login") {
-            cleanURL = String(cleanURL.dropLast(10))
-        }
-        if cleanURL.hasSuffix("/d2l/lp/auth/login/login.d2l") {
-            cleanURL = String(cleanURL.dropLast(27))
-        }
-        if cleanURL.hasSuffix("/d2l") {
-            cleanURL = String(cleanURL.dropLast(4))
-        }
-        return cleanURL
+        BrightspaceService.normalizeInstitutionURL(institutionURL) ?? "https://\(institutionURL.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
     private func discoverAndLoad(in webView: WKWebView, coordinator: Coordinator) {

@@ -2093,31 +2093,44 @@ struct BrightspaceView: View {
     private func detectClipboardURL() {
         guard let pasteString = UIPasteboard.general.string else { return }
         let trimmed = pasteString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let brightspaceIndicators = ["brightspace", "d2l", ".brightspace.com"]
+        let brightspaceIndicators = ["brightspace", "d2l", ".brightspace.com", "/d2l/"]
         let looksLikeBSURL = brightspaceIndicators.contains(where: { trimmed.contains($0) })
         let looksLikeURL = trimmed.contains(".") && !trimmed.contains(" ") && trimmed.count > 6
         if looksLikeBSURL && looksLikeURL {
-            var cleaned = pasteString.trimmingCharacters(in: .whitespacesAndNewlines)
-            if cleaned.hasPrefix("https://") { cleaned = String(cleaned.dropFirst(8)) }
-            if cleaned.hasPrefix("http://") { cleaned = String(cleaned.dropFirst(7)) }
-            while cleaned.hasSuffix("/") { cleaned = String(cleaned.dropLast()) }
-            if cleaned.hasSuffix("/d2l/home") { cleaned = String(cleaned.dropLast(9)) }
-            if cleaned.hasSuffix("/d2l") { cleaned = String(cleaned.dropLast(4)) }
-            if cleaned != viewModel.institutionURL {
-                clipboardURL = cleaned
+            if let normalized = BrightspaceService.normalizeInstitutionURL(pasteString) {
+                var cleaned = normalized
+                if cleaned.hasPrefix("https://") { cleaned = String(cleaned.dropFirst(8)) }
+                if cleaned.hasPrefix("http://") { cleaned = String(cleaned.dropFirst(7)) }
+                if cleaned != viewModel.institutionURL {
+                    clipboardURL = cleaned
+                }
             }
         }
     }
 
     private func validateURL(_ url: String) {
-        let cleaned = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        var cleaned = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        if let qIdx = cleaned.firstIndex(of: "?") { cleaned = String(cleaned[..<qIdx]) }
+        if let hIdx = cleaned.firstIndex(of: "#") { cleaned = String(cleaned[..<hIdx]) }
+
         if cleaned.count < 4 {
             urlValidationState = .typing
             return
         }
-        let hasValidDomain = cleaned.contains(".") && !cleaned.hasSuffix(".")
-        let hasNoSpaces = !cleaned.contains(" ")
-        if hasValidDomain && hasNoSpaces {
+
+        let hostPart: String
+        if let slashIdx = cleaned.firstIndex(of: "/") {
+            hostPart = String(cleaned[..<slashIdx])
+        } else {
+            hostPart = cleaned
+        }
+
+        let hasValidDomain = hostPart.contains(".") && !hostPart.hasSuffix(".") && !hostPart.hasPrefix(".")
+        let hasNoSpaces = !hostPart.contains(" ")
+        let parts = hostPart.split(separator: ".")
+        let hasValidTLD = parts.count >= 2 && (parts.last?.count ?? 0) >= 2
+
+        if hasValidDomain && hasNoSpaces && hasValidTLD {
             urlValidationState = .valid
         } else if cleaned.count > 6 {
             urlValidationState = .invalid

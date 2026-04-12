@@ -108,17 +108,60 @@ class BrightspaceService: NSObject {
 
     var institutionBaseURL: String? {
         guard let url = savedInstitutionURL, !url.isEmpty else { return nil }
-        var cleaned = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.normalizeInstitutionURL(url)
+    }
+
+    static func normalizeInstitutionURL(_ raw: String) -> String? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+
         if !cleaned.hasPrefix("https://") && !cleaned.hasPrefix("http://") {
             cleaned = "https://\(cleaned)"
         }
+
+        if let comps = URLComponents(string: cleaned) {
+            var normalized = URLComponents()
+            normalized.scheme = "https"
+            normalized.host = comps.host?.lowercased()
+            if let port = comps.port, port != 443, port != 80 {
+                normalized.port = port
+            }
+            if let host = normalized.host, !host.isEmpty {
+                cleaned = normalized.string ?? cleaned
+            }
+        }
+
         while cleaned.hasSuffix("/") {
             cleaned = String(cleaned.dropLast())
         }
-        if cleaned.hasSuffix("/d2l") {
-            cleaned = String(cleaned.dropLast(4))
+
+        let d2lPathSuffixes = [
+            "/d2l/lp/auth/login/login.d2l",
+            "/d2l/lp/auth/login",
+            "/d2l/lp/auth/saml/login",
+            "/d2l/login",
+            "/d2l/home",
+            "/d2l/le/content",
+            "/d2l/le/calendar",
+            "/d2l/le/news",
+            "/d2l/le",
+            "/d2l/lms",
+            "/d2l"
+        ]
+        for suffix in d2lPathSuffixes {
+            if cleaned.lowercased().hasSuffix(suffix) || cleaned.lowercased().contains("\(suffix)/") {
+                if let range = cleaned.lowercased().range(of: suffix) {
+                    cleaned = String(cleaned[cleaned.startIndex..<range.lowerBound])
+                }
+                break
+            }
         }
-        return cleaned
+
+        while cleaned.hasSuffix("/") {
+            cleaned = String(cleaned.dropLast())
+        }
+
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     // MARK: - Cookie-Based Auth
