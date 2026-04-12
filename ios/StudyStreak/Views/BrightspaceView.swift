@@ -4725,25 +4725,41 @@ private struct BSAssignmentCard: View {
             }
             .padding(14)
 
-            if onSubmitTapped != nil {
-                Divider().padding(.horizontal, 14)
+            Divider().padding(.horizontal, 14)
 
-                Button {
-                    onSubmitTapped?()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.up.doc.fill")
-                            .font(.caption.weight(.semibold))
-                        Text("Submit Homework")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.tertiary)
+            HStack(spacing: 0) {
+                if onSubmitTapped != nil {
+                    Button {
+                        onSubmitTapped?()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up.doc.fill")
+                                .font(.caption.weight(.semibold))
+                            Text("Submit")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                     }
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+
+                    Divider().frame(height: 20)
+                }
+
+                if orgUnitId > 0,
+                   let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/dropbox/user/folder_submit_files.d2l?db=\(folder.id)&grpid=0&isprv=0&bp=0&ou=\(orgUnitId)") {
+                    Link(destination: url) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "safari")
+                                .font(.caption.weight(.semibold))
+                            Text("View in Brightspace")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
                 }
             }
         }

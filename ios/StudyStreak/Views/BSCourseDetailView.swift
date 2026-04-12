@@ -313,7 +313,61 @@ struct BSCourseDetailView: View {
                 }
             }
             .frame(height: 120)
+
+            courseQuickActions
         }
+    }
+
+    private var courseQuickActions: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/home/\(orgId)") {
+                    Link(destination: url) {
+                        courseQuickActionItem(icon: "safari", label: "Open Course")
+                    }
+                }
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/grades/my_grades/main.d2l?ou=\(orgId)") {
+                    Link(destination: url) {
+                        courseQuickActionItem(icon: "chart.bar.fill", label: "Grades")
+                    }
+                }
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/dropbox/user/folders_list.d2l?ou=\(orgId)") {
+                    Link(destination: url) {
+                        courseQuickActionItem(icon: "tray.and.arrow.up.fill", label: "Dropbox")
+                    }
+                }
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/classlist/classlist.d2l?ou=\(orgId)") {
+                    Link(destination: url) {
+                        courseQuickActionItem(icon: "person.3.fill", label: "Classlist")
+                    }
+                }
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/email/compose.d2l?ou=\(orgId)") {
+                    Link(destination: url) {
+                        courseQuickActionItem(icon: "envelope.fill", label: "Email")
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .contentMargins(.horizontal, 12)
+        .background(Color(.secondarySystemGroupedBackground))
+    }
+
+    private func courseQuickActionItem(icon: String, label: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(courseColor)
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 70)
     }
 
     private var quickStatsRow: some View {
@@ -1370,73 +1424,95 @@ struct BSCourseDetailView: View {
     }
 
     private func quizRow(_ quiz: BSQuiz, isPast: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(isPast ? Color.secondary.opacity(0.1) : Color.pink.opacity(0.1))
-                    .frame(width: 40, height: 40)
-                Image(systemName: "questionmark.circle.fill")
-                    .font(.body)
-                    .foregroundStyle(isPast ? Color.secondary : Color.pink)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(quiz.name ?? "Quiz")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                    .foregroundStyle(isPast ? .secondary : .primary)
-
-                HStack(spacing: 8) {
-                    if let due = quiz.formattedDueDate {
-                        Label(due, systemImage: "calendar")
-                            .font(.caption)
-                            .foregroundStyle(isPast ? Color.secondary : Color.pink)
-                    }
-                    if let time = quiz.timeLimitLabel {
-                        Label(time, systemImage: "timer")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let attempts = quiz.attemptLimit, quiz.hasAttemptLimit == true {
-                        Label("\(attempts) attempt\(attempts == 1 ? "" : "s")", systemImage: "arrow.counterclockwise")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(isPast ? Color.secondary.opacity(0.1) : Color.pink.opacity(0.1))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "questionmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(isPast ? Color.secondary : Color.pink)
                 }
 
-                if let desc = quiz.description?.text, !desc.isEmpty {
-                    Text(desc)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(quiz.name ?? "Quiz")
+                        .font(.subheadline.weight(.medium))
                         .lineLimit(2)
+                        .foregroundStyle(isPast ? .secondary : .primary)
+
+                    HStack(spacing: 8) {
+                        if let due = quiz.formattedDueDate {
+                            Label(due, systemImage: "calendar")
+                                .font(.caption)
+                                .foregroundStyle(isPast ? Color.secondary : Color.pink)
+                        }
+                        if let time = quiz.timeLimitLabel {
+                            Label(time, systemImage: "timer")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let attempts = quiz.attemptLimit, quiz.hasAttemptLimit == true {
+                            Label("\(attempts) attempt\(attempts == 1 ? "" : "s")", systemImage: "arrow.counterclockwise")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let desc = quiz.description?.text, !desc.isEmpty {
+                        Text(desc)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer()
+
+                if !isPast, let due = quiz.dueAsDate {
+                    let remaining = due.timeIntervalSince(Date())
+                    let hours = Int(remaining / 3600)
+                    if hours <= 24 {
+                        Text(hours < 1 ? "<1h" : "\(hours)h")
+                            .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                            .foregroundStyle(.pink)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.pink.opacity(0.08))
+                            .clipShape(Capsule())
+                    } else if hours <= 72 {
+                        Text("\(hours / 24)d")
+                            .font(.system(size: 9, weight: .heavy).monospacedDigit())
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.08))
+                            .clipShape(Capsule())
+                    }
                 }
             }
+            .padding(12)
 
-            Spacer()
-
-            if !isPast, let due = quiz.dueAsDate {
-                let remaining = due.timeIntervalSince(Date())
-                let hours = Int(remaining / 3600)
-                if hours <= 24 {
-                    Text(hours < 1 ? "<1h" : "\(hours)h")
-                        .font(.system(size: 9, weight: .heavy).monospacedDigit())
-                        .foregroundStyle(.pink)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.pink.opacity(0.08))
-                        .clipShape(Capsule())
-                } else if hours <= 72 {
-                    Text("\(hours / 24)d")
-                        .font(.system(size: 9, weight: .heavy).monospacedDigit())
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.08))
-                        .clipShape(Capsule())
+            if let baseURL = BrightspaceService.shared.institutionBaseURL,
+               let url = URL(string: "\(baseURL)/d2l/lms/quizzing/user/quiz_summary.d2l?qi=\(quiz.quizId)&ou=\(orgId)") {
+                Divider().padding(.horizontal, 12)
+                Link(destination: url) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "safari")
+                            .font(.caption.weight(.semibold))
+                        Text("Open Quiz in Brightspace")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.pink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
             }
         }
-        .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 12))
     }
@@ -1597,26 +1673,41 @@ struct BSCourseDetailView: View {
             }
             .padding(12)
 
-            if !isPast {
-                Divider().padding(.horizontal, 12)
+            Divider().padding(.horizontal, 12)
 
-                Button {
-                    submissionTarget = (orgUnitId: orgId, folder: folder, courseName: enrollment.orgUnit.name)
-                    showSubmissionSheet = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.up.doc.fill")
-                            .font(.caption.weight(.semibold))
-                        Text("Submit Homework")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.tertiary)
+            HStack(spacing: 0) {
+                if !isPast {
+                    Button {
+                        submissionTarget = (orgUnitId: orgId, folder: folder, courseName: enrollment.orgUnit.name)
+                        showSubmissionSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up.doc.fill")
+                                .font(.caption.weight(.semibold))
+                            Text("Submit")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(courseColor)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                     }
-                    .foregroundStyle(courseColor)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+
+                    Divider().frame(height: 20)
+                }
+
+                if let baseURL = BrightspaceService.shared.institutionBaseURL,
+                   let url = URL(string: "\(baseURL)/d2l/lms/dropbox/user/folder_submit_files.d2l?db=\(folder.id)&grpid=0&isprv=0&bp=0&ou=\(orgId)") {
+                    Link(destination: url) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "safari")
+                                .font(.caption.weight(.semibold))
+                            Text("View in Brightspace")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
                 }
             }
         }
@@ -1664,7 +1755,7 @@ struct BSCourseDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 ForEach(modules) { module in
-                    BSContentModuleCard(module: module, courseColor: courseColor)
+                    BSContentModuleCard(module: module, courseColor: courseColor, orgUnitId: orgId)
                 }
             }
         }
@@ -1681,7 +1772,7 @@ struct BSCourseDetailView: View {
         } else {
             VStack(spacing: 10) {
                 ForEach(forums) { forum in
-                    BSDiscussionForumCard(forum: forum, courseColor: courseColor)
+                    BSDiscussionForumCard(forum: forum, courseColor: courseColor, orgUnitId: orgId)
                 }
             }
         }
@@ -1788,6 +1879,7 @@ struct BSCourseDetailView: View {
 private struct BSContentModuleCard: View {
     let module: BSContentModule
     let courseColor: Color
+    var orgUnitId: Int = 0
     @State private var isExpanded: Bool = false
 
     var body: some View {
@@ -1835,31 +1927,25 @@ private struct BSContentModuleCard: View {
                 if let topics = module.topics, !topics.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(topics) { topic in
-                            HStack(spacing: 10) {
-                                Image(systemName: topic.typeIcon)
-                                    .font(.caption)
-                                    .foregroundStyle(courseColor.opacity(0.7))
-                                    .frame(width: 24)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(topic.title ?? "Topic")
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(2)
-                                    Text(topic.typeLabel)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.tertiary)
+                            if let topicURL = topic.url,
+                               let baseURL = BrightspaceService.shared.institutionBaseURL {
+                                let fullURL = topicURL.hasPrefix("http") ? topicURL : "\(baseURL)\(topicURL)"
+                                if let url = URL(string: fullURL) {
+                                    Link(destination: url) {
+                                        contentTopicRow(topic: topic)
+                                    }
+                                } else {
+                                    contentTopicRow(topic: topic)
                                 }
-
-                                Spacer()
-
-                                if topic.unread == true {
-                                    Circle()
-                                        .fill(courseColor)
-                                        .frame(width: 6, height: 6)
+                            } else if orgUnitId > 0,
+                                      let baseURL = BrightspaceService.shared.institutionBaseURL,
+                                      let url = URL(string: "\(baseURL)/d2l/le/content/\(orgUnitId)/viewContent/\(topic.id)/View") {
+                                Link(destination: url) {
+                                    contentTopicRow(topic: topic)
                                 }
+                            } else {
+                                contentTopicRow(topic: topic)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
 
                             if topic.id != topics.last?.id {
                                 Divider().padding(.leading, 48)
@@ -1896,11 +1982,46 @@ private struct BSContentModuleCard: View {
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
     }
+
+    private func contentTopicRow(topic: BSContentTopic) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: topic.typeIcon)
+                .font(.caption)
+                .foregroundStyle(courseColor.opacity(0.7))
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(topic.title ?? "Topic")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(topic.typeLabel)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+
+            Spacer()
+
+            if topic.unread == true {
+                Circle()
+                    .fill(courseColor)
+                    .frame(width: 6, height: 6)
+            }
+
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.quaternary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
 }
 
 private struct BSDiscussionForumCard: View {
     let forum: BSDiscussionForum
     let courseColor: Color
+    var orgUnitId: Int = 0
     @State private var isExpanded: Bool = false
 
     var body: some View {
@@ -1946,34 +2067,15 @@ private struct BSDiscussionForumCard: View {
             if isExpanded, let topics = forum.topics, !topics.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(topics) { topic in
-                        HStack(spacing: 10) {
-                            Image(systemName: "text.bubble")
-                                .font(.caption)
-                                .foregroundStyle(courseColor.opacity(0.6))
-                                .frame(width: 24)
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(topic.name ?? "Topic")
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(2)
-                                if let desc = topic.description?.text, !desc.isEmpty {
-                                    Text(desc)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(2)
-                                }
+                        if orgUnitId > 0,
+                           let baseURL = BrightspaceService.shared.institutionBaseURL,
+                           let url = URL(string: "\(baseURL)/d2l/le/\(orgUnitId)/discussions/topics/\(topic.topicId)/View") {
+                            Link(destination: url) {
+                                discussionTopicRow(topic: topic)
                             }
-
-                            Spacer()
-
-                            if topic.isLocked == true {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.tertiary)
-                            }
+                        } else {
+                            discussionTopicRow(topic: topic)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
 
                         if topic.id != topics.last?.id {
                             Divider().padding(.leading, 48)
@@ -1985,6 +2087,43 @@ private struct BSDiscussionForumCard: View {
         }
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func discussionTopicRow(topic: BSDiscussionTopic) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "text.bubble")
+                .font(.caption)
+                .foregroundStyle(courseColor.opacity(0.6))
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(topic.name ?? "Topic")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let desc = topic.description?.text, !desc.isEmpty {
+                    Text(desc)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer()
+
+            if topic.isLocked == true {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+            }
+
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.quaternary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 }
 
