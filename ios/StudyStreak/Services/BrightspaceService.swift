@@ -471,12 +471,25 @@ class BrightspaceService: NSObject {
             return (data, httpResponse)
         } catch let error as BrightspaceError {
             throw error
-        } catch let error as URLError where error.code == .timedOut {
+        } catch let error as URLError {
             if retryCount < 2 {
                 try await Task.sleep(for: .seconds(Double(retryCount + 1) * 1.5))
                 return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
             }
-            throw BrightspaceError.networkError("Request timed out. Please check your connection.")
+            switch error.code {
+            case .timedOut:
+                throw BrightspaceError.networkError("Request timed out. Please check your connection.")
+            case .notConnectedToInternet:
+                throw BrightspaceError.networkError("No internet connection. Please check your network settings.")
+            case .cannotFindHost, .dnsLookupFailed:
+                throw BrightspaceError.networkError("Could not find Brightspace server. Check your institution URL.")
+            case .cannotConnectToHost:
+                throw BrightspaceError.networkError("Cannot reach the Brightspace server. It may be down for maintenance.")
+            case .networkConnectionLost:
+                throw BrightspaceError.networkError("Connection was lost. Please try again.")
+            default:
+                throw BrightspaceError.networkError(error.localizedDescription)
+            }
         } catch {
             if retryCount < 2 {
                 try await Task.sleep(for: .seconds(1))
@@ -680,8 +693,20 @@ class BrightspaceService: NSObject {
         return []
     }
 
+    enum ConnectionValidationResult: Sendable {
+        case valid
+        case sessionExpired
+        case networkError
+        case serverError
+    }
+
     func validateConnection() async -> Bool {
-        guard let baseURL = institutionBaseURL else { return false }
+        let result = await validateConnectionDetailed()
+        return result == .valid
+    }
+
+    func validateConnectionDetailed() async -> ConnectionValidationResult {
+        guard let baseURL = institutionBaseURL else { return .sessionExpired }
 
         restoreSavedCookies()
 
@@ -692,16 +717,33 @@ class BrightspaceService: NSObject {
                 if let profile = try? JSONDecoder().decode(BSWhoAmIResponse.self, from: data) {
                     try? keychain.saveCodable(profile, for: userProfileKey)
                 }
-                return true
+                return .valid
             }
             if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
                 detectedAPIVersion = "1.28"
                 database.setString(detectedAPIVersion, forKey: apiVersionKey)
-                return await validateConnection()
+                return await validateConnectionDetailed()
             }
-            return false
+            if httpResponse.statusCode >= 500 {
+                return .serverError
+            }
+            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
+                return .sessionExpired
+            }
+            return .sessionExpired
+        } catch let error as BrightspaceError {
+            switch error {
+            case .sessionExpired, .notSignedIn:
+                return .sessionExpired
+            case .serverError:
+                return .serverError
+            case .networkError:
+                return .networkError
+            default:
+                return .networkError
+            }
         } catch {
-            return false
+            return .networkError
         }
     }
 

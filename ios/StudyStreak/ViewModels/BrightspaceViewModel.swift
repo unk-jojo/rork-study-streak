@@ -185,16 +185,17 @@ class BrightspaceViewModel {
         sessionExpiredHandled = false
         freshLoginGracePeriod = true
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(2.0))
             service.restoreSavedCookies()
 
             var retries = 0
             var valid = false
             while retries < 5 && !valid {
-                valid = await service.validateConnection()
+                let result = await service.validateConnectionDetailed()
+                valid = result == .valid
                 if !valid {
                     retries += 1
-                    try? await Task.sleep(for: .seconds(Double(retries) * 1.2))
+                    try? await Task.sleep(for: .seconds(Double(retries) * 1.5))
                     service.restoreSavedCookies()
                 }
             }
@@ -317,14 +318,28 @@ class BrightspaceViewModel {
         defer { isValidatingSession = false }
 
         service.restoreSavedCookies()
-        let valid = await service.validateConnection()
-        if valid {
+
+        var result = await service.validateConnectionDetailed()
+        if result != .valid {
+            try? await Task.sleep(for: .seconds(1.5))
+            service.restoreSavedCookies()
+            result = await service.validateConnectionDetailed()
+        }
+
+        switch result {
+        case .valid:
             isSignedIn = true
             sessionExpired = false
             sessionExpiredHandled = false
             signInError = nil
             errorMessage = nil
             await loadInitialData()
+        case .networkError:
+            errorMessage = "Could not connect to Brightspace. Check your internet connection."
+        case .serverError:
+            errorMessage = "Brightspace server is temporarily unavailable. Try again shortly."
+        case .sessionExpired:
+            break
         }
     }
 
@@ -425,16 +440,25 @@ class BrightspaceViewModel {
 
         service.restoreSavedCookies()
 
-        var valid = await service.validateConnection()
-        if !valid {
+        var result = await service.validateConnectionDetailed()
+        if result != .valid {
             for attempt in 1...3 {
                 try? await Task.sleep(for: .seconds(Double(attempt) * 1.0))
                 service.restoreSavedCookies()
-                valid = await service.validateConnection()
-                if valid { break }
+                result = await service.validateConnectionDetailed()
+                if result == .valid { break }
             }
-            if !valid {
-                handleSessionExpiry()
+            if result != .valid {
+                switch result {
+                case .sessionExpired:
+                    handleSessionExpiry()
+                case .networkError:
+                    errorMessage = "Could not connect to Brightspace. Check your internet connection and try again."
+                case .serverError:
+                    errorMessage = "Brightspace server is temporarily unavailable. Please try again shortly."
+                case .valid:
+                    break
+                }
                 return
             }
         }
@@ -465,8 +489,15 @@ class BrightspaceViewModel {
                 } catch let retryError as BrightspaceError where retryError.isSessionError {
                     handleSessionExpiry()
                     return
+                } catch let retryError as BrightspaceError {
+                    if case .networkError = retryError {
+                        errorMessage = "Could not connect to Brightspace. Check your internet connection."
+                    } else {
+                        errorMessage = retryError.localizedDescription
+                    }
+                    return
                 } catch {
-                    handleSessionExpiry()
+                    errorMessage = error.localizedDescription
                     return
                 }
             }
@@ -474,9 +505,18 @@ class BrightspaceViewModel {
                 errorMessage = error.localizedDescription
                 return
             }
+            if case .networkError = error {
+                errorMessage = "Could not connect to Brightspace. Check your internet connection."
+                return
+            }
             errorMessage = error.localizedDescription
         } catch {
-            errorMessage = error.localizedDescription
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain {
+                errorMessage = "Could not connect to Brightspace. Check your internet connection."
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
