@@ -647,19 +647,27 @@ struct BSWebViewRepresentable: UIViewRepresentable {
         }
 
         private func extractAndSaveCookies(from webView: WKWebView) {
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                for cookie in cookies {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+
+                let wkCookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+                for cookie in wkCookies {
                     HTTPCookieStorage.shared.setCookie(cookie)
                 }
 
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
-                    let allCookies = HTTPCookieStorage.shared.cookies ?? []
-                    var merged: [String: HTTPCookie] = [:]
-                    for c in allCookies { merged[c.name + c.domain] = c }
-                    for c in cookies { merged[c.name + c.domain] = c }
-                    self.parent.onLoginSuccess(Array(merged.values))
+                try? await Task.sleep(for: .seconds(1.0))
+
+                let secondPass = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+                for cookie in secondPass {
+                    HTTPCookieStorage.shared.setCookie(cookie)
                 }
+
+                let allCookies = HTTPCookieStorage.shared.cookies ?? []
+                var merged: [String: HTTPCookie] = [:]
+                for c in allCookies { merged[c.name + c.domain] = c }
+                for c in wkCookies { merged[c.name + c.domain] = c }
+                for c in secondPass { merged[c.name + c.domain] = c }
+                self.parent.onLoginSuccess(Array(merged.values))
             }
         }
 

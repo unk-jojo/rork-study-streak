@@ -130,10 +130,32 @@ class BrightspaceService: NSObject {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
 
+        if let baseURL = institutionBaseURL, let url = URL(string: baseURL) {
+            for cookie in cookies {
+                HTTPCookieStorage.shared.setCookie(cookie)
+            }
+            let d2lCookies = cookies.filter { cookie in
+                cookie.name.lowercased().contains("d2l") ||
+                cookie.name.lowercased() == "d2lsessionval" ||
+                cookie.name.lowercased() == "d2lsecuressessionval"
+            }
+            for cookie in d2lCookies {
+                if var props = cookie.properties {
+                    props[.domain] = url.host ?? cookie.domain
+                    if let newCookie = HTTPCookie(properties: props) {
+                        HTTPCookieStorage.shared.setCookie(newCookie)
+                        merged[newCookie.name + newCookie.domain] = newCookie
+                    }
+                }
+            }
+        }
+
         let cookieProperties = Array(merged.values).compactMap { $0.properties }
         if let data = try? NSKeyedArchiver.archivedData(withRootObject: cookieProperties, requiringSecureCoding: false) {
             database.saveCollection(data, forKey: cookieDataKey)
         }
+
+        cookieSession.configuration.httpCookieStorage = HTTPCookieStorage.shared
 
         database.setBool(true, forKey: "bs_cookie_logged_in")
         setAuthMode(.cookieSession)
@@ -332,6 +354,9 @@ class BrightspaceService: NSObject {
         request.httpShouldHandleCookies = true
 
         var allCookies: [String: HTTPCookie] = [:]
+        for cookie in (HTTPCookieStorage.shared.cookies ?? []) {
+            allCookies[cookie.name + cookie.domain] = cookie
+        }
         if let baseURL = institutionBaseURL, let baseRequestURL = URL(string: baseURL) {
             for cookie in (HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []) {
                 allCookies[cookie.name + cookie.domain] = cookie

@@ -77,6 +77,7 @@ class BrightspaceViewModel {
     private var authSession: ASWebAuthenticationSession?
     private var contextProvider: BSPresentationContextProvider?
     private var sessionExpiredHandled = false
+    private var freshLoginGracePeriod = false
 
     private let recentSchoolsKey = "bs_recent_schools"
     private let pinnedCoursesKey = "bs_pinned_courses"
@@ -182,18 +183,23 @@ class BrightspaceViewModel {
         sessionExpired = false
         errorMessage = nil
         sessionExpiredHandled = false
+        freshLoginGracePeriod = true
         Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            service.restoreSavedCookies()
+
             var retries = 0
             var valid = false
-            while retries < 3 && !valid {
+            while retries < 5 && !valid {
                 valid = await service.validateConnection()
                 if !valid {
                     retries += 1
-                    try? await Task.sleep(for: .seconds(Double(retries) * 0.8))
+                    try? await Task.sleep(for: .seconds(Double(retries) * 1.2))
                     service.restoreSavedCookies()
                 }
             }
             await loadInitialData()
+            freshLoginGracePeriod = false
         }
     }
 
@@ -468,6 +474,7 @@ class BrightspaceViewModel {
 
     private func handleSessionExpiry() {
         guard !sessionExpiredHandled else { return }
+        if freshLoginGracePeriod { return }
         sessionExpiredHandled = true
         isSignedIn = false
         sessionExpired = true
