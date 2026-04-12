@@ -326,9 +326,12 @@ class BrightspaceViewModel {
 
         var result = await service.validateConnectionDetailed()
         if result != .valid {
-            try? await Task.sleep(for: .seconds(1.5))
-            service.restoreSavedCookies()
-            result = await service.validateConnectionDetailed()
+            for attempt in 1...3 {
+                try? await Task.sleep(for: .seconds(Double(attempt) * 1.5))
+                service.restoreSavedCookies()
+                result = await service.validateConnectionDetailed()
+                if result == .valid { break }
+            }
         }
 
         switch result {
@@ -536,7 +539,7 @@ class BrightspaceViewModel {
         sessionExpiredHandled = true
         isSignedIn = false
         sessionExpired = true
-        signInError = "Your session has expired. Please sign in again."
+        signInError = "Your Brightspace session has expired. Please sign in again to continue."
     }
 
     func loadGrades(for orgUnitId: Int) async {

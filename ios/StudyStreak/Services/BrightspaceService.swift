@@ -408,11 +408,13 @@ class BrightspaceService: NSObject {
             if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
                 if retryCount < 2 {
                     restoreSavedCookies()
-                    try await Task.sleep(for: .seconds(Double(retryCount + 1) * 0.8))
+                    try await Task.sleep(for: .seconds(Double(retryCount + 1) * 1.0))
                     return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
                 }
-                if httpResponse.statusCode == 403 && !url.contains("/d2l/api/lp/") {
-                    throw BrightspaceError.apiFailed("Access denied (HTTP 403)")
+                if httpResponse.statusCode == 403 {
+                    if !url.contains("/d2l/api/lp/") && !url.contains("/users/whoami") {
+                        throw BrightspaceError.apiFailed("Access denied (HTTP 403). You may not have permission to access this resource.")
+                    }
                 }
                 database.setBool(false, forKey: "bs_cookie_logged_in")
                 throw BrightspaceError.sessionExpired
@@ -449,8 +451,8 @@ class BrightspaceService: NSObject {
             }
 
             if httpResponse.statusCode == 429 {
-                if retryCount < 2 {
-                    let delay = Double(retryCount + 1) * 2.0
+                if retryCount < 3 {
+                    let delay = Double(retryCount + 1) * 2.5
                     try await Task.sleep(for: .seconds(delay))
                     return try await cookieAuthenticatedRequest(url: url, retryCount: retryCount + 1)
                 }

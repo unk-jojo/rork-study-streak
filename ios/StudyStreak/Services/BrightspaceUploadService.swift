@@ -119,14 +119,27 @@ extension BrightspaceService {
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        if let baseURL = institutionBaseURL {
+            request.setValue("\(baseURL)/d2l/home", forHTTPHeaderField: "Referer")
+            request.setValue(baseURL, forHTTPHeaderField: "Origin")
+        }
         request.httpShouldHandleCookies = true
         request.timeoutInterval = 120
         request.httpBody = body
 
         var allCookies: [String: HTTPCookie] = [:]
+        for cookie in (HTTPCookieStorage.shared.cookies ?? []) {
+            allCookies[cookie.name + cookie.domain] = cookie
+        }
         if let baseURL = institutionBaseURL, let baseRequestURL = URL(string: baseURL) {
             for cookie in (HTTPCookieStorage.shared.cookies(for: baseRequestURL) ?? []) {
                 allCookies[cookie.name + cookie.domain] = cookie
+            }
+            if let apiURL = URL(string: "\(baseURL)/d2l/api") {
+                for cookie in (HTTPCookieStorage.shared.cookies(for: apiURL) ?? []) {
+                    allCookies[cookie.name + cookie.domain] = cookie
+                }
             }
         }
         for cookie in (HTTPCookieStorage.shared.cookies(for: requestURL) ?? []) {
