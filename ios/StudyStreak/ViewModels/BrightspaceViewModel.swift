@@ -129,10 +129,14 @@ class BrightspaceViewModel {
     // MARK: - Web Login (Cookie-Based)
 
     func startWebLogin() {
-        let trimmed = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = institutionURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             signInError = "Please enter your institution's Brightspace URL."
             return
+        }
+
+        if trimmed.hasPrefix("www.") {
+            trimmed = String(trimmed.dropFirst(4))
         }
 
         guard let normalized = BrightspaceService.normalizeInstitutionURL(trimmed) else {
@@ -144,8 +148,24 @@ class BrightspaceViewModel {
         if cleaned.hasPrefix("https://") { cleaned = String(cleaned.dropFirst(8)) }
         if cleaned.hasPrefix("http://") { cleaned = String(cleaned.dropFirst(7)) }
 
+        while cleaned.hasSuffix("/") {
+            cleaned = String(cleaned.dropLast())
+        }
+
         if !cleaned.contains(".") {
             signInError = "That doesn't look like a valid URL. Try searching for your school's name or enter its Brightspace URL (e.g. myschool.brightspace.com)"
+            return
+        }
+
+        let hostPart: String
+        if let slashIdx = cleaned.firstIndex(of: "/") {
+            hostPart = String(cleaned[..<slashIdx])
+        } else {
+            hostPart = cleaned
+        }
+        let parts = hostPart.split(separator: ".")
+        guard parts.count >= 2, let tld = parts.last, tld.count >= 2 else {
+            signInError = "That doesn't look like a valid URL. Make sure it includes a domain (e.g. myschool.brightspace.com)"
             return
         }
 

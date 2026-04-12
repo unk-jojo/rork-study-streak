@@ -2093,7 +2093,7 @@ struct BrightspaceView: View {
     private func detectClipboardURL() {
         guard let pasteString = UIPasteboard.general.string else { return }
         let trimmed = pasteString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let brightspaceIndicators = ["brightspace", "d2l", ".brightspace.com", "/d2l/"]
+        let brightspaceIndicators = ["brightspace", "d2l", ".brightspace.com", "/d2l/", "desire2learn", "learn.", "lms.", "eclass."]
         let looksLikeBSURL = brightspaceIndicators.contains(where: { trimmed.contains($0) })
         let looksLikeURL = trimmed.contains(".") && !trimmed.contains(" ") && trimmed.count > 6
         if looksLikeBSURL && looksLikeURL {
@@ -2109,9 +2109,22 @@ struct BrightspaceView: View {
     }
 
     private func validateURL(_ url: String) {
-        var cleaned = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        var cleaned = url
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+            .replacingOccurrences(of: "www.", with: "")
         if let qIdx = cleaned.firstIndex(of: "?") { cleaned = String(cleaned[..<qIdx]) }
         if let hIdx = cleaned.firstIndex(of: "#") { cleaned = String(cleaned[..<hIdx]) }
+
+        let matchesKnownSchool = !commonInstitutions.filter {
+            $0.name.localizedStandardContains(url) || $0.url.localizedStandardContains(url)
+        }.isEmpty
+
+        if matchesKnownSchool {
+            let exactMatch = commonInstitutions.contains { $0.url.lowercased() == cleaned.lowercased() }
+            urlValidationState = exactMatch ? .valid : .typing
+            return
+        }
 
         if cleaned.count < 4 {
             urlValidationState = .typing
@@ -2132,8 +2145,8 @@ struct BrightspaceView: View {
 
         if hasValidDomain && hasNoSpaces && hasValidTLD {
             urlValidationState = .valid
-        } else if cleaned.count > 6 {
-            urlValidationState = .invalid
+        } else if hostPart.contains(" ") || cleaned.count > 6 {
+            urlValidationState = cleaned.contains(".") ? .valid : .typing
         } else {
             urlValidationState = .typing
         }

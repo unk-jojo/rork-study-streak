@@ -115,8 +115,19 @@ class BrightspaceService: NSObject {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
 
-        if !cleaned.hasPrefix("https://") && !cleaned.hasPrefix("http://") {
+        cleaned = cleaned.replacingOccurrences(of: "\u{00A0}", with: "")
+        cleaned = cleaned.replacingOccurrences(of: "\t", with: "")
+
+        if cleaned.hasPrefix("http://www.") {
+            cleaned = "https://" + String(cleaned.dropFirst("http://www.".count))
+        } else if cleaned.hasPrefix("https://www.") {
+            cleaned = "https://" + String(cleaned.dropFirst("https://www.".count))
+        } else if cleaned.hasPrefix("www.") {
+            cleaned = "https://" + String(cleaned.dropFirst("www.".count))
+        } else if !cleaned.hasPrefix("https://") && !cleaned.hasPrefix("http://") {
             cleaned = "https://\(cleaned)"
+        } else if cleaned.hasPrefix("http://") {
+            cleaned = "https://" + String(cleaned.dropFirst("http://".count))
         }
 
         if let comps = URLComponents(string: cleaned) {
@@ -167,6 +178,7 @@ class BrightspaceService: NSObject {
             "/d2l/minibar",
             "/d2l/common",
             "/d2l/lms",
+            "/d2l/api",
             "/d2l"
         ]
         let lowerCleaned = cleaned.lowercased()
@@ -181,7 +193,11 @@ class BrightspaceService: NSObject {
             cleaned = String(cleaned.dropLast())
         }
 
-        return cleaned.isEmpty ? nil : cleaned
+        if cleaned == "https://" || cleaned == "https:" || cleaned.isEmpty {
+            return nil
+        }
+
+        return cleaned
     }
 
     // MARK: - Cookie-Based Auth
