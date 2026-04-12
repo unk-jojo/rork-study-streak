@@ -825,7 +825,6 @@ class MusicViewModel {
             Task {
                 do {
                     musicService.configureAudioSessionForAppleMusic()
-                    try await player.prepareToPlay()
                     try await player.play()
                     isPlayingMusic = true
                     musicService.startProgressTracking()

@@ -182,6 +182,18 @@ class MusicService {
     func playAppleMusicPlaylist(id: String) async {
         configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
+
+        do {
+            let subscription = try await MusicSubscription.current
+            guard subscription.canPlayCatalogContent else {
+                lastPlaybackError = "An Apple Music subscription is required to play playlists. Subscribe in Settings > Music."
+                return
+            }
+        } catch {
+            lastPlaybackError = "Unable to verify Apple Music subscription. Please try again."
+            return
+        }
+
         do {
             let request = MusicCatalogResourceRequest<MusicKit.Playlist>(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
@@ -737,7 +749,6 @@ class MusicService {
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(300))
             syncPlaybackState()
@@ -825,7 +836,6 @@ class MusicService {
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: [song])
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(500))
             syncPlaybackState()
@@ -854,7 +864,6 @@ class MusicService {
             if shuffle {
                 player.state.shuffleMode = .songs
             }
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(200))
             syncPlaybackState()
@@ -942,7 +951,6 @@ class MusicService {
 
             let player = ApplicationMusicPlayer.shared
             player.queue = ApplicationMusicPlayer.Queue(for: tracks)
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(200))
             syncPlaybackState()
@@ -1034,7 +1042,6 @@ class MusicService {
                 player.queue = ApplicationMusicPlayer.Queue(for: tracks, startingAt: tracks[startIndex])
             }
 
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(200))
             syncPlaybackState()
@@ -1076,7 +1083,6 @@ class MusicService {
                 player.queue = ApplicationMusicPlayer.Queue(for: allSongs)
             }
 
-            try await player.prepareToPlay()
             try await player.play()
             try? await Task.sleep(for: .milliseconds(200))
             syncPlaybackState()
@@ -1392,6 +1398,18 @@ class MusicService {
     func playCatalogSong(id: String) async {
         configureAudioSessionForAppleMusic()
         lastPlaybackError = nil
+
+        do {
+            let subscription = try await MusicSubscription.current
+            guard subscription.canPlayCatalogContent else {
+                lastPlaybackError = "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
+                return
+            }
+        } catch {
+            lastPlaybackError = "Unable to verify Apple Music subscription. Please try again."
+            return
+        }
+
         do {
             let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
             let response = try await request.response()
@@ -1408,9 +1426,6 @@ class MusicService {
             syncPlaybackState()
             syncQueueState()
             startProgressTracking()
-        } catch let error as MusicKit.MusicTokenRequestError {
-            lastPlaybackError = "Apple Music authorization expired. Please re-authorize in Settings."
-            _ = error
         } catch {
             lastPlaybackError = mapPlaybackError(error)
         }
@@ -1419,9 +1434,20 @@ class MusicService {
     func mapPlaybackError(_ error: Error) -> String {
         let desc = error.localizedDescription.lowercased()
         let nsError = error as NSError
-        if nsError.domain == "MPMusicPlayerControllerErrorDomain" || nsError.domain == "MusicKit.MusicPlayer" {
-            if nsError.code == 6 || desc.contains("subscription") || desc.contains("not subscribed") {
+        if nsError.domain == "MPMusicPlayerControllerErrorDomain" {
+            switch nsError.code {
+            case 1:
+                return "Music access not authorized. Enable it in Settings > Privacy > Media & Apple Music."
+            case 2:
+                return "No internet connection. Check your network and try again."
+            case 3:
+                return "Apple Music is not available. Please try again later."
+            case 4:
+                return "This content is not available in your region."
+            case 6:
                 return "An Apple Music subscription is required to play full tracks. Subscribe in Settings > Music."
+            default:
+                break
             }
         }
         if desc.contains("subscription") || desc.contains("not subscribed") {
@@ -1434,6 +1460,8 @@ class MusicService {
             return "Unable to load tracks. Try again."
         } else if desc.contains("token") {
             return "Apple Music authorization expired. Please re-authorize access."
+        } else if desc.contains("prepare") || desc.contains("failed to prepare") {
+            return "Failed to load track. Please check your connection and try again."
         }
         return "Playback failed: \(error.localizedDescription)"
     }
