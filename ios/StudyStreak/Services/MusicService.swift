@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import MusicKit
 import AVFoundation
 import Combine
@@ -1211,6 +1212,10 @@ class MusicService {
                         spotifyConnectDeviceID = activeDevice.id
                         return await playSpotifyViaConnect(uri: uri, contextURI: contextURI, position: position)
                     }
+                    let launched = await launchSpotifyAppForPlayback(uri: uri)
+                    if launched {
+                        return true
+                    }
                     lastSpotifyError = "No active Spotify device found. Open Spotify on any device first."
                     return false
                 } else if httpResponse.statusCode == 403 {
@@ -1386,12 +1391,95 @@ class MusicService {
         connectProgressTimer = nil
     }
 
+    var currentSpotifyConnectTrackID: String?
+    var currentSpotifyConnectTrackURI: String?
+
+    func launchSpotifyAppForPlayback(uri: String) async -> Bool {
+        let spotifyURI = uri.isEmpty ? nil : uri
+        let deepLink: URL?
+        if let spotifyURI, let url = URL(string: spotifyURI) {
+            deepLink = url
+        } else {
+            deepLink = URL(string: "spotify://")
+        }
+
+        if let deepLink {
+            await MainActor.run {
+                UIApplication.shared.open(deepLink, options: [:], completionHandler: nil)
+            }
+        }
+
+        for attempt in 1...4 {
+            try? await Task.sleep(for: .milliseconds(attempt == 1 ? 1500 : 1000))
+            let devices = await fetchSpotifyDevices()
+            if let device = devices.first(where: { $0.is_active }) ?? devices.first {
+                spotifyConnectDeviceID = device.id
+                if !uri.isEmpty {
+                    return await playSpotifyViaConnect(uri: uri)
+                }
+                isSpotifyConnectActive = true
+                spotifyConnectIsPlaying = true
+                startConnectProgressTracking()
+                return true
+            }
+        }
+        return false
+    }
+
+    func playSpotifyAlbumViaConnect(albumURI: String, trackURI: String? = nil) async -> Bool {
+        guard let token = await SpotifyAuthService.shared.getValidToken() else { return false }
+
+        var urlString = "https://api.spotify.com/v1/me/player/play"
+        if let deviceID = spotifyConnectDeviceID {
+            urlString += "?device_id=\(deviceID)"
+        }
+        guard let url = URL(string: urlString) else { return false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        var body: [String: Any] = ["context_uri": albumURI]
+        if let trackURI {
+            body["offset"] = ["uri": trackURI]
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.statusCode == 204 || httpResponse.statusCode == 200 {
+                    isSpotifyConnectActive = true
+                    spotifyConnectIsPlaying = true
+                    startConnectProgressTracking()
+                    return true
+                } else if httpResponse.statusCode == 404 {
+                    let devices = await fetchSpotifyDevices()
+                    if let activeDevice = devices.first(where: { $0.is_active }) ?? devices.first {
+                        spotifyConnectDeviceID = activeDevice.id
+                        return await playSpotifyAlbumViaConnect(albumURI: albumURI, trackURI: trackURI)
+                    }
+                    return await launchSpotifyAppForPlayback(uri: trackURI ?? albumURI)
+                } else {
+                    _ = checkSpotifyAPIError(data)
+                    return false
+                }
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
     func stopSpotifyConnect() {
         isSpotifyConnectActive = false
         spotifyConnectIsPlaying = false
         spotifyConnectProgress = 0
         spotifyConnectCurrentTime = 0
         spotifyConnectDuration = 0
+        currentSpotifyConnectTrackID = nil
+        currentSpotifyConnectTrackURI = nil
         stopConnectProgressTracking()
     }
 

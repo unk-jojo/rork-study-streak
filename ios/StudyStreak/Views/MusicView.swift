@@ -1248,8 +1248,9 @@ struct MusicView: View {
             ForEach(viewModel.userRecentlyPlayed.prefix(8)) { track in
                 SpotifyTrackRow(
                     track: track,
-                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                    progress: viewModel.spotifyTrackProgress(track.id),
+                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: Array(viewModel.userRecentlyPlayed.prefix(8))) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
@@ -1271,8 +1272,9 @@ struct MusicView: View {
             ForEach(viewModel.userTopTracks.prefix(10)) { track in
                 SpotifyTrackRow(
                     track: track,
-                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                    progress: viewModel.spotifyTrackProgress(track.id),
+                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: Array(viewModel.userTopTracks.prefix(10))) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
@@ -1297,8 +1299,9 @@ struct MusicView: View {
             ForEach(viewModel.userSavedTracks.prefix(10)) { track in
                 SpotifyTrackRow(
                     track: track,
-                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                    progress: viewModel.spotifyTrackProgress(track.id),
+                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: Array(viewModel.userSavedTracks.prefix(10))) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
@@ -1424,8 +1427,9 @@ struct MusicView: View {
             ForEach(viewModel.musicService.spotifySearchResults) { track in
                 SpotifyTrackRow(
                     track: track,
-                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                    progress: viewModel.spotifyTrackProgress(track.id),
+                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: viewModel.musicService.spotifySearchResults) },
                     onOpen: { viewModel.openSpotifyTrack(track) }
                 )
@@ -1960,6 +1964,7 @@ private struct SpotifyTrackRow: View {
     let track: SpotifyTrackResult
     let isPlaying: Bool
     let progress: Double
+    var isConnectPlayback: Bool = false
     let onPlay: () -> Void
     let onOpen: () -> Void
 
@@ -2010,7 +2015,10 @@ private struct SpotifyTrackRow: View {
                     HStack(spacing: 4) {
                         Text(track.artist)
                             .lineLimit(1)
-                        if hasPreview {
+                        if isPlaying && isConnectPlayback {
+                            Text("· Playing")
+                                .foregroundStyle(.green)
+                        } else if !isConnectPlayback && hasPreview {
                             Text("· Preview")
                                 .foregroundStyle(.green)
                         }
@@ -3416,8 +3424,9 @@ private struct SpotifyPlaylistDetailSheet: View {
                             ForEach(viewModel.spotifyPlaylistTracks) { track in
                                 SpotifyTrackRow(
                                     track: track,
-                                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                                    progress: viewModel.spotifyTrackProgress(track.id),
+                                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: viewModel.spotifyPlaylistTracks) },
                                     onOpen: { viewModel.openSpotifyTrack(track) }
                                 )
@@ -4164,8 +4173,9 @@ private struct SpotifyAlbumDetailSheet: View {
                             ForEach(viewModel.spotifyAlbumTracks) { track in
                                 SpotifyTrackRow(
                                     track: track,
-                                    isPlaying: viewModel.spotifyPreviewPlayer.currentTrackID == track.id && viewModel.spotifyPreviewPlayer.isPlaying,
-                                    progress: viewModel.spotifyPreviewPlayer.currentTrackID == track.id ? viewModel.spotifyPreviewPlayer.playbackProgress : 0,
+                                    isPlaying: viewModel.isSpotifyTrackCurrentlyPlaying(track.id),
+                                    progress: viewModel.spotifyTrackProgress(track.id),
+                                    isConnectPlayback: viewModel.isUsingSpotifyConnect,
                                     onPlay: { viewModel.playSpotifyTrackFromQueue(track, queue: viewModel.spotifyAlbumTracks) },
                                     onOpen: { viewModel.openSpotifyTrack(track) }
                                 )
