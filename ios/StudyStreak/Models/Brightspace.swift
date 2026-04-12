@@ -592,6 +592,18 @@ nonisolated struct BSQuiz: Identifiable, Codable, Sendable {
     }
 }
 
+nonisolated struct BSAPIVersion: Codable, Sendable {
+    let productCode: String?
+    let latestVersion: String?
+    let supportedVersions: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case productCode = "ProductCode"
+        case latestVersion = "LatestVersion"
+        case supportedVersions = "SupportedVersions"
+    }
+}
+
 nonisolated struct BSQuizListResponse: Codable, Sendable {
     let objects: [BSQuiz]?
     let next: String?

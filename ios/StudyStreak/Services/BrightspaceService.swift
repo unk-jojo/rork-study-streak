@@ -41,6 +41,7 @@ class BrightspaceService: NSObject {
     var tokenExpiry: Date?
     private var isRefreshing = false
     var detectedAPIVersion: String = "1.50"
+    private let apiVersionFallbacks = ["1.50", "1.67", "1.47", "1.43", "1.35", "1.28"]
 
     lazy var cookieSession: URLSession = {
         let config = URLSessionConfiguration.default
@@ -48,7 +49,9 @@ class BrightspaceService: NSObject {
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.httpShouldSetCookies = true
         config.timeoutIntervalForRequest = 30
-        return URLSession(configuration: config)
+        config.timeoutIntervalForResource = 60
+        config.waitsForConnectivity = true
+        return URLSession(configuration: config, delegate: nil, delegateQueue: nil)
     }()
 
     override init() {
@@ -360,6 +363,7 @@ class BrightspaceService: NSObject {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         request.httpShouldHandleCookies = true
 
         var allCookies: [String: HTTPCookie] = [:]
@@ -372,6 +376,11 @@ class BrightspaceService: NSObject {
             }
             if let d2lURL = URL(string: "\(baseURL)/d2l") {
                 for cookie in (HTTPCookieStorage.shared.cookies(for: d2lURL) ?? []) {
+                    allCookies[cookie.name + cookie.domain] = cookie
+                }
+            }
+            if let apiURL = URL(string: "\(baseURL)/d2l/api") {
+                for cookie in (HTTPCookieStorage.shared.cookies(for: apiURL) ?? []) {
                     allCookies[cookie.name + cookie.domain] = cookie
                 }
             }
@@ -448,12 +457,21 @@ class BrightspaceService: NSObject {
                contentType.contains("text/html"),
                !url.contains("/d2l/login") {
                 let dataSize = data.count
-                if dataSize < 50000,
+                if dataSize < 100000,
                    let html = String(data: data, encoding: .utf8) {
+                    let htmlLower = html.lowercased()
                     let loginSignals = [
-                        html.contains("<form") && html.contains("/d2l/lp/auth/login"),
-                        html.contains("d2l-login") && html.contains("action="),
-                        html.contains("loginForm") && html.contains("password")
+                        htmlLower.contains("<form") && htmlLower.contains("/d2l/lp/auth/login"),
+                        htmlLower.contains("d2l-login") && htmlLower.contains("action="),
+                        htmlLower.contains("loginform") && htmlLower.contains("password"),
+                        htmlLower.contains("login.microsoftonline.com"),
+                        htmlLower.contains("accounts.google.com/signin"),
+                        htmlLower.contains("adfs/ls") && htmlLower.contains("<form"),
+                        htmlLower.contains("shibboleth") && htmlLower.contains("<form"),
+                        htmlLower.contains("saml") && htmlLower.contains("samlrequest"),
+                        htmlLower.contains("cas/login") && htmlLower.contains("<form"),
+                        htmlLower.contains("okta.com") && htmlLower.contains("signin"),
+                        htmlLower.contains("duosecurity.com") || (htmlLower.contains("duo_iframe") && htmlLower.contains("<iframe"))
                     ]
                     let matchCount = loginSignals.filter { $0 }.count
                     if matchCount >= 1 {
@@ -522,7 +540,7 @@ class BrightspaceService: NSObject {
 
     // MARK: - API Methods
 
-    func fetchMyEnrollments() async throws -> [BSMyEnrollment] {
+    func fetchMyEnrollments(versionAttempt: Int = 0) async throws -> [BSMyEnrollment] {
         guard let baseURL = institutionBaseURL else {
             throw BrightspaceError.missingConfiguration
         }
@@ -540,10 +558,12 @@ class BrightspaceService: NSObject {
 
             let (data, httpResponse) = try await authenticatedRequest(url: urlString)
 
-            if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
-                detectedAPIVersion = "1.28"
-                database.setString(detectedAPIVersion, forKey: apiVersionKey)
-                return try await fetchMyEnrollments()
+            if httpResponse.statusCode == 404 {
+                if let nextVersion = nextAPIVersionFallback(after: detectedAPIVersion), versionAttempt < 5 {
+                    detectedAPIVersion = nextVersion
+                    database.setString(detectedAPIVersion, forKey: apiVersionKey)
+                    return try await fetchMyEnrollments(versionAttempt: versionAttempt + 1)
+                }
             }
 
             guard httpResponse.statusCode == 200 else {
@@ -609,7 +629,7 @@ class BrightspaceService: NSObject {
         return try JSONDecoder().decode([BSNewsItem].self, from: data)
     }
 
-    func fetchWhoAmI() async throws -> BSWhoAmIResponse {
+    func fetchWhoAmI(versionAttempt: Int = 0) async throws -> BSWhoAmIResponse {
         guard let baseURL = institutionBaseURL else {
             throw BrightspaceError.missingConfiguration
         }
@@ -617,10 +637,12 @@ class BrightspaceService: NSObject {
         let urlString = "\(baseURL)/d2l/api/lp/\(detectedAPIVersion)/users/whoami"
         let (data, httpResponse) = try await authenticatedRequest(url: urlString)
 
-        if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
-            detectedAPIVersion = "1.28"
-            database.setString(detectedAPIVersion, forKey: apiVersionKey)
-            return try await fetchWhoAmI()
+        if httpResponse.statusCode == 404 {
+            if let nextVersion = nextAPIVersionFallback(after: detectedAPIVersion), versionAttempt < 5 {
+                detectedAPIVersion = nextVersion
+                database.setString(detectedAPIVersion, forKey: apiVersionKey)
+                return try await fetchWhoAmI(versionAttempt: versionAttempt + 1)
+            }
         }
 
         guard httpResponse.statusCode == 200 else {
@@ -705,7 +727,7 @@ class BrightspaceService: NSObject {
         return result == .valid
     }
 
-    func validateConnectionDetailed() async -> ConnectionValidationResult {
+    func validateConnectionDetailed(versionAttempt: Int = 0) async -> ConnectionValidationResult {
         guard let baseURL = institutionBaseURL else { return .sessionExpired }
 
         restoreSavedCookies()
@@ -719,10 +741,13 @@ class BrightspaceService: NSObject {
                 }
                 return .valid
             }
-            if httpResponse.statusCode == 404 && detectedAPIVersion != "1.28" {
-                detectedAPIVersion = "1.28"
-                database.setString(detectedAPIVersion, forKey: apiVersionKey)
-                return await validateConnectionDetailed()
+            if httpResponse.statusCode == 404 {
+                if let nextVersion = nextAPIVersionFallback(after: detectedAPIVersion), versionAttempt < 5 {
+                    detectedAPIVersion = nextVersion
+                    database.setString(detectedAPIVersion, forKey: apiVersionKey)
+                    return await validateConnectionDetailed(versionAttempt: versionAttempt + 1)
+                }
+                return .sessionExpired
             }
             if httpResponse.statusCode >= 500 {
                 return .serverError
@@ -745,6 +770,30 @@ class BrightspaceService: NSObject {
         } catch {
             return .networkError
         }
+    }
+
+    private func nextAPIVersionFallback(after current: String) -> String? {
+        guard let currentIndex = apiVersionFallbacks.firstIndex(of: current) else {
+            return apiVersionFallbacks.first(where: { $0 != current })
+        }
+        let nextIndex = currentIndex + 1
+        guard nextIndex < apiVersionFallbacks.count else { return nil }
+        return apiVersionFallbacks[nextIndex]
+    }
+
+    func discoverAPIVersion() async {
+        guard let baseURL = institutionBaseURL else { return }
+        let urlString = "\(baseURL)/d2l/api/lp/versions/"
+        do {
+            let (data, httpResponse) = try await authenticatedRequest(url: urlString)
+            if httpResponse.statusCode == 200,
+               let versions = try? JSONDecoder().decode([BSAPIVersion].self, from: data),
+               let lpVersion = versions.first(where: { $0.productCode == "lp" }),
+               let latest = lpVersion.latestVersion {
+                detectedAPIVersion = latest
+                database.setString(latest, forKey: apiVersionKey)
+            }
+        } catch {}
     }
 
     func signOut() {

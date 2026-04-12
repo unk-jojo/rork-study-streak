@@ -188,6 +188,8 @@ class BrightspaceViewModel {
             try? await Task.sleep(for: .seconds(2.0))
             service.restoreSavedCookies()
 
+            await service.discoverAPIVersion()
+
             var retries = 0
             var valid = false
             while retries < 5 && !valid {
@@ -359,6 +361,11 @@ class BrightspaceViewModel {
         }
 
         await loadEnrollments()
+
+        if enrollments.isEmpty && isSignedIn && !sessionExpiredHandled {
+            await service.discoverAPIVersion()
+            await loadEnrollments()
+        }
 
         guard !enrollments.isEmpty || isSignedIn else { return }
         guard !sessionExpiredHandled else { return }
