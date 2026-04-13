@@ -14,6 +14,8 @@ struct SessionCompletionView: View {
     @State private var showBadge: Bool = false
     @State private var particlePhase: Int = 0
     @State private var ringProgress: Double = 0
+    @State private var showShareSheet: Bool = false
+    @State private var confettiParticles: [ConfettiParticle] = []
 
     private var color: Color { Color.fromName(subjectColor) }
 
@@ -51,21 +53,47 @@ struct SessionCompletionView: View {
 
                 Spacer()
 
-                Button {
-                    onDismiss()
-                } label: {
-                    Text("Continue")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
+                HStack(spacing: 12) {
+                    Button {
+                        showShareSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.headline)
+                            .frame(width: 52, height: 52)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(color)
+                    .clipShape(.rect(cornerRadius: 14))
+
+                    Button {
+                        onDismiss()
+                    } label: {
+                        Text("Continue")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(color)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(color)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 48)
                 .opacity(showStats ? 1 : 0)
                 .offset(y: showStats ? 0 : 20)
             }
+        }
+        .overlay {
+            ForEach(confettiParticles) { particle in
+                Circle()
+                    .fill(particle.color)
+                    .frame(width: particle.size, height: particle.size)
+                    .position(particle.position)
+                    .opacity(particle.opacity)
+            }
+            .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $showShareSheet) {
+            ShareSessionSheet(subjectName: subjectName, durationMinutes: durationMinutes, streak: streak)
         }
         .onAppear {
             withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.1)) {
@@ -81,8 +109,31 @@ struct SessionCompletionView: View {
                 ringProgress = 1.0
             }
             particlePhase += 1
+            spawnConfetti()
         }
         .sensoryFeedback(.success, trigger: showContent)
+    }
+
+    private func spawnConfetti() {
+        let colors: [Color] = [color, .orange, .yellow, .pink, .purple, .blue, .green, .mint]
+        let screenWidth = UIScreen.main.bounds.width
+        for i in 0..<30 {
+            let particle = ConfettiParticle(
+                color: colors[i % colors.count],
+                size: CGFloat.random(in: 4...8),
+                position: CGPoint(x: CGFloat.random(in: 0...screenWidth), y: -20),
+                opacity: 1.0
+            )
+            confettiParticles.append(particle)
+            let delay = Double(i) * 0.03 + 0.2
+            withAnimation(.easeIn(duration: Double.random(in: 1.0...2.0)).delay(delay)) {
+                confettiParticles[i].position.y = UIScreen.main.bounds.height + 40
+                confettiParticles[i].position.x += CGFloat.random(in: -60...60)
+            }
+            withAnimation(.easeIn(duration: 0.5).delay(delay + 1.2)) {
+                confettiParticles[i].opacity = 0
+            }
+        }
     }
 
     private var backgroundLayer: some View {
@@ -271,5 +322,81 @@ struct SessionCompletionView: View {
             return "Every session counts. Keep showing up!"
         }
         return "Quick but effective. Small steps lead to big results."
+    }
+}
+
+struct ConfettiParticle: Identifiable {
+    let id = UUID()
+    let color: Color
+    let size: CGFloat
+    var position: CGPoint
+    var opacity: Double
+}
+
+private struct ShareSessionSheet: View {
+    let subjectName: String
+    let durationMinutes: Int
+    let streak: Int
+    @Environment(\.dismiss) private var dismiss
+
+    private var shareText: String {
+        var text = "Just completed a \(formattedDuration) study session on \(subjectName)!"
+        if streak > 1 {
+            text += " \(streak)-day streak and counting!"
+        }
+        text += " #StudyStreak"
+        return text
+    }
+
+    private var formattedDuration: String {
+        if durationMinutes >= 60 {
+            let h = durationMinutes / 60
+            let m = durationMinutes % 60
+            return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+        }
+        return "\(durationMinutes)m"
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                VStack(spacing: 16) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.green)
+
+                    Text("Share Your Progress")
+                        .font(.title3.bold())
+
+                    Text(shareText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+                .padding(.top, 24)
+
+                if let url = URL(string: "https://apps.apple.com") {
+                    ShareLink(item: url, subject: Text("StudyStreak"), message: Text(shareText)) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .padding(.horizontal, 32)
+                }
+
+                Spacer()
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

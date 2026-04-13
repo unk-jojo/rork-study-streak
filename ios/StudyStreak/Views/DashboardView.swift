@@ -80,6 +80,7 @@ struct DashboardView: View {
                     bestStudyTimeCard
                     focusScoreCard
                     aiCoachCard
+                    studyMusicCard
                     todayProgressSection
 
                     if !viewModel.studySuggestions.isEmpty {
@@ -805,6 +806,54 @@ struct DashboardView: View {
         } else {
             return localization.localized("coach.getAdvice")
         }
+    }
+
+    // MARK: - Study Music
+
+    private var studyMusicCard: some View {
+        NavigationLink {
+            MusicView()
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.pink.opacity(0.2), .indigo.opacity(0.15)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 48, height: 48)
+
+                    Image(systemName: "headphones")
+                        .font(.title3)
+                        .foregroundStyle(
+                            LinearGradient(colors: [.pink, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                        .symbolEffect(.variableColor.iterative, options: .repeating.speed(0.3))
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(localization.localized("more.music"))
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text("Focus sounds & playlists")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Today Progress

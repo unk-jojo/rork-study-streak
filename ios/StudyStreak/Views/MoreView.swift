@@ -16,6 +16,7 @@ struct MoreView: View {
                     socialSection
                     planningSection
                     notificationSection
+                    appInfoFooter
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 32)
@@ -385,6 +386,32 @@ struct MoreView: View {
             .background(Color(.secondarySystemGroupedBackground))
             .clipShape(.rect(cornerRadius: 16))
         }
+    }
+
+    private var appInfoFooter: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "flame.fill")
+                    .font(.caption)
+                    .foregroundStyle(
+                        LinearGradient(colors: [.orange, .red], startPoint: .top, endPoint: .bottom)
+                    )
+                Text("StudyStreak")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+
+            Text("Made with \(Image(systemName: "heart.fill")) for students")
+                .font(.caption2)
+                .foregroundStyle(.quaternary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 }
 
