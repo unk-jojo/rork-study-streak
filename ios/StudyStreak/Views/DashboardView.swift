@@ -65,6 +65,11 @@ struct DashboardView: View {
 
                     streakHeroCard
 
+                    if isDailyGoalReached {
+                        goalReachedCard
+                            .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity), removal: .opacity))
+                    }
+
                     if let milestone = streakMilestoneMessage {
                         streakMilestoneCard(milestone)
                     }
@@ -96,6 +101,9 @@ struct DashboardView: View {
                 .padding(.bottom, 32)
             }
             .background(Color(.systemGroupedBackground))
+            .refreshable {
+                try? await Task.sleep(for: .milliseconds(600))
+            }
             .navigationTitle(localization.localized("tab.dashboard"))
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showFocusScore) {
@@ -422,6 +430,69 @@ struct DashboardView: View {
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(.rect(cornerRadius: 22))
         .onAppear { streakBounce += 1 }
+    }
+
+    // MARK: - Daily Goal Reached
+
+    private var totalDailyGoalMinutes: Int {
+        viewModel.subjects.reduce(0) { $0 + $1.dailyGoalMinutes }
+    }
+
+    private var isDailyGoalReached: Bool {
+        totalDailyGoalMinutes > 0 && Int(viewModel.todayTotalMinutes) >= totalDailyGoalMinutes
+    }
+
+    private var goalReachedCard: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.green.opacity(0.25), .mint.opacity(0.15)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 56, height: 56)
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green.gradient)
+                    .symbolEffect(.bounce, options: .repeating.speed(0.35))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Daily Goal Reached!")
+                    .font(.headline)
+                    .foregroundStyle(
+                        LinearGradient(colors: [.green, .mint], startPoint: .leading, endPoint: .trailing)
+                    )
+                Text("\(Int(viewModel.todayTotalMinutes)) of \(totalDailyGoalMinutes) min — keep the streak alive")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "sparkles")
+                .font(.title3)
+                .foregroundStyle(.green.opacity(0.6))
+                .symbolEffect(.variableColor.iterative, options: .repeating.speed(0.5))
+        }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [.green.opacity(0.10), .mint.opacity(0.04)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 18))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(.green.opacity(0.2), lineWidth: 1)
+        )
+        .sensoryFeedback(.success, trigger: isDailyGoalReached)
     }
 
     private func nextStreakMilestone(for streak: Int) -> Int {
